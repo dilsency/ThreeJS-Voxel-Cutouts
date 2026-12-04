@@ -1,5 +1,5 @@
 import {describe, it, expect, vi} from "vitest";
-import {generateChannelCrossSection, generateBlockGeometry} from "../../classes/voxel/block_geometry.js";
+import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
 import {getArmBitIndex, getMaskWithBit} from "../../classes/voxel/mask.js";
 
 // #region helpers
@@ -340,6 +340,106 @@ describe("generateBlockGeometry, a single arm from an edge to the center", () =>
                     expect(count).toBe(2);
                 }
                 expect(getSignedVolume(armGeometry)).toBeCloseTo(expectedVolume, 6);
+            }
+        }
+    });
+});
+
+function getSurfaceArea(geometry)
+{
+    const position = geometry.getAttribute("position");
+    const index = geometry.index;
+    let area = 0;
+    for(let i = 0; i < index.count; i += 3)
+    {
+        const [a, b, c] = [0, 1, 2].map((corner) =>
+        {
+            const vertexIndex = index.getX(i + corner);
+            return [position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)];
+        });
+        const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        area += Math.hypot(ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]) / 2;
+    }
+    return area;
+}
+
+describe("generateBlockGeometry with skipInterior : only the faces, with the openings cut out", () =>
+{
+    // the mesh is open, so there is no volume or closed-mesh check ; the surface area is exact instead
+    // each face's area is the square's 1 minus its openings, and the shapes of the openings have simple areas :
+    //   a notch is the half-polygon of the ring, the pit's disc is the polygon with twice the segments (twice a notch), and a slot is 2 * radius wide and 0.5 long
+    const options = {gutterRadius: 0.1, segments: 8, skipInterior: true};
+    const radius = options.gutterRadius;
+    const notchArea = (options.segments / 2) * radius * radius * Math.sin(Math.PI / options.segments);
+    const discArea = 2 * notchArea;
+
+    const getMask = (arms) =>
+    {
+        let mask = 0n;
+        for(const [face, arm] of arms)
+        {
+            mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
+        }
+        return mask;
+    };
+
+    // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
+    const cases = [
+        {name: "a plain cube", arms: [], expected: 6},
+        {name: "a single arm", arms: [[4, 1]], expected: 6 - (radius + discArea / 2) - notchArea},
+        {name: "two opposite arms", arms: [[4, 0], [4, 1]], expected: 6 - 2 * radius - 2 * notchArea},
+        {name: "an L : two arms at an angle", arms: [[4, 1], [4, 2]], expected: 6 - (2 * radius - radius * radius + discArea / 4) - 2 * notchArea},
+        {name: "a T : two opposite arms and one across them", arms: [[4, 0], [4, 1], [4, 2]], expected: 6 - (3 * radius - 2 * radius * radius) - 3 * notchArea},
+        {name: "a plus : all four arms", arms: [[4, 0], [4, 1], [4, 2], [4, 3]], expected: 6 - (4 * radius - 4 * radius * radius) - 4 * notchArea},
+        {name: "an arm on a face that the front arms exit through", arms: [[4, 0], [4, 1], [1, 1]], expected: 6 - 2 * radius - 2 * notchArea - (radius + discArea / 2) - notchArea},
+    ];
+
+    for(const {name, arms, expected} of cases)
+    {
+        it("has the exact surface area for " + name, () =>
+        {
+            const geometry = generateBlockGeometry(getMask(arms), options);
+            expect(getSurfaceArea(geometry)).toBeCloseTo(expected, 6);
+            expectUnitCubeBounds(geometry);
+            expectUnitNormals(geometry);
+        });
+    }
+
+    it("builds a lone pit on a face from pitFaces", () =>
+    {
+        const geometry = generateBlockGeometry(0n, {...options, pitFaces: [4]});
+        expect(getSurfaceArea(geometry)).toBeCloseTo(6 - discArea, 6);
+    });
+
+    it("logs no error for arm data that the full builder does not support", () =>
+    {
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        generateBlockGeometry(getMask([[4, 0], [4, 1], [4, 2], [4, 3]]), options);
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+    });
+});
+
+describe("generateLShapeSpikeGeometry (temporary, the crossing is approximate)", () =>
+{
+    // no volume check : the corner where the two arms cross is an approximation, so there is no exact expected volume
+    const geometry = generateLShapeSpikeGeometry({gutterRadius: 0.25, segments: 16});
+
+    it("builds triangles that stay inside the unit cube, with unit normals and no NaN", () =>
+    {
+        expect(getTriangleCount(geometry)).toBeGreaterThan(0);
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed : every edge is shared by exactly two triangles, for several settings", () =>
+    {
+        for(const options of [{gutterRadius: 0.1, segments: 4}, {gutterRadius: 0.2, segments: 8}, {gutterRadius: 0.25, segments: 16}])
+        {
+            for(const count of getEdgeUseCounts(generateLShapeSpikeGeometry(options)).values())
+            {
+                expect(count).toBe(2);
             }
         }
     });

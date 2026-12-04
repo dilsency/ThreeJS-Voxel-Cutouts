@@ -10,7 +10,7 @@ import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
-import {generateBlockGeometry} from "./classes/voxel/block_geometry.js";
+import {generateBlockGeometry, generateLShapeSpikeGeometry} from "./classes/voxel/block_geometry.js";
 
 // bare minimum
 var scene;
@@ -141,6 +141,11 @@ function init()
         // the arm ends in half of the center pit, and exits through the -X face, which gets one notch
         world.setBlock(-2, 0, 0, 1);
         world.setAuthoredMask(-2, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
+
+        // a third block, further left : the front and back pairs of the first block, plus a single arm on its top (+Y) face going left
+        // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arm 1 is -X, so the arm also exits through the -X face, which is already notched by the pairs
+        world.setBlock(-4, 0, 0, 1);
+        world.setAuthoredMask(-4, 0, 0, getMaskWithBit(mask, getArmBitIndex(2, 1), true));
     }
 
     //
@@ -165,6 +170,36 @@ function init()
         pitMesh.position.set(2, 0, 0);
         pitMesh.add(new THREE.Mesh(pitMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
         scene.add(pitMesh);
+
+        // TEMPORARY SPIKE : an L, an arm from the left to the center and an arm from the top to the center, with the pit in the middle
+        // the crossing of the two arms is only approximated, so the corner may look strange ; it is built directly and does not go through the world
+        const lShapeMesh = new THREE.Mesh(generateLShapeSpikeGeometry(), material);
+        lShapeMesh.position.set(0, 1.4, 0);
+        lShapeMesh.add(new THREE.Mesh(lShapeMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
+        scene.add(lShapeMesh);
+
+        // TEMPORARY : a row of shell-only blocks below, built with the skipInterior option : the faces with the openings cut out, no groove walls and no pit
+        // they show arm data that the full builder does not support yet ; the inside is drawn dark through the openings
+        // they are built directly and do not go through the world
+        function addShellTestBlock(arms, x)
+        {
+            let mask = 0n;
+            for(const [face, arm] of arms)
+            {
+                mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
+            }
+            const shellMesh = new THREE.Mesh(generateBlockGeometry(mask, {skipInterior: true}), material);
+            shellMesh.position.set(x, -2.2, 0);
+            shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x202020, side: THREE.BackSide})));
+            shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
+            scene.add(shellMesh);
+        }
+        // from left to right : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
+        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
+        addShellTestBlock([[4, 1], [4, 2]], -4);
+        addShellTestBlock([[4, 0], [4, 1], [4, 2]], -2);
+        addShellTestBlock([[4, 0], [4, 1], [4, 2], [4, 3]], 0);
+        addShellTestBlock([[4, 0], [4, 1], [1, 1]], 2);
     }
 
     //

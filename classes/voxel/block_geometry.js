@@ -1,10 +1,12 @@
 import * as THREE from "three";
+import polygonClipping from "polygon-clipping";
 import {FACE_NORMALS, getArmDirection, getArmTargetFace} from "./cube_topology.js";
 import {getArmBitIndex, hasBit} from "./mask.js";
 
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
 // a pit without arms has no state in the mask, so it is requested here instead
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [] };
+// skipInterior is TEMPORARY : build only the faces with the openings cut out of them, for any arm data, and no groove walls or pit, so the mesh is open
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], skipInterior: false };
 
 // the ring of 2D points describing a channel sliced across
 // x : across the groove ; y : depth, 0 at the cube's surface and negative going into the block
@@ -476,11 +478,140 @@ function addSingleArmFace(builder, face, arm, ring, radius)
 }
 // #endregion faces
 
+// TEMPORARY test version, used by the skipInterior option : the six faces with every opening cut out of them, and nothing else
+// the groove walls and the pit are not built, so the mesh is open ; it works for any arm data, including what generateBlockGeometry does not build yet
+// each face is the square minus the 2D shapes of its openings, computed with polygon-clipping, so arms, the pit and notches may overlap freely :
+//   an arm is a slot from the face's center out past its exit edge, any face with arms also has the pit's disc,
+//   and an arm's exit face gets a notch, the groove's half-circle ring along the edge it shares with the arm's face
+function generateShellGeometry(mask, settings)
+{
+    const builder = createMeshBuilder();
+    const radius = settings.gutterRadius;
+    const ring = generateChannelCrossSection(radius, settings.segments, "gutter");
+
+    // #region early return
+    // a ring that could not be made has already been reported ; the plain cube is returned
+    if(ring.length === 0)
+    {
+        for(let face = 0; face < 6; face++)
+        {
+            addPlainFace(builder, face);
+        }
+        return builder.toBufferGeometry();
+    }
+    // #endregion early return
+
+    // #region the shapes of the openings, per face, in the face's (u, v) plane
+    // they reach past the square, which the difference cuts away, so that no edge of a shape lies exactly along the square's edge
+    const margin = 0.25;
+    const around = settings.segments * 2;
+    const shapesByFace = [[], [], [], [], [], []];
+    for(let face = 0; face < 6; face++)
+    {
+        const axis = Math.floor(face / 2);
+        const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
+
+        let hasArm = false;
+        for(let arm = 0; arm < 4; arm++)
+        {
+            if(!hasBit(mask, getArmBitIndex(face, arm)))
+            {
+                continue;
+            }
+            hasArm = true;
+            const {n, d, w} = getArmLocalAxes(face, arm);
+
+            // the slot, from the center out past the exit edge
+            const direction = [d[axisU], d[axisV]];
+            const side = [-direction[1], direction[0]];
+            const length = 0.5 + margin;
+            shapesByFace[face].push([
+                [side[0] * radius, side[1] * radius],
+                [direction[0] * length + side[0] * radius, direction[1] * length + side[1] * radius],
+                [direction[0] * length - side[0] * radius, direction[1] * length - side[1] * radius],
+                [-side[0] * radius, -side[1] * radius],
+            ]);
+
+            // the notch on the exit face : the ring along the shared edge, closed outside the square
+            // a ring point is described like in addNotchedFace : w * across + n * (0.5 + depth), read in the exit face's (u, v) plane
+            const exitFace = getArmTargetFace(face, arm);
+            const [exitU, exitV] = [0, 1, 2].filter((candidate) => candidate !== Math.floor(exitFace / 2));
+            const notch = ring.map(([across, depth]) => [w[exitU] * across + n[exitU] * (0.5 + depth), w[exitV] * across + n[exitV] * (0.5 + depth)]);
+            const first = notch[0];
+            const last = notch[notch.length - 1];
+            notch.push([last[0] + n[exitU] * margin, last[1] + n[exitV] * margin]);
+            notch.push([first[0] + n[exitU] * margin, first[1] + n[exitV] * margin]);
+            shapesByFace[exitFace].push(notch);
+        }
+
+        // the pit's disc, in the center of a face with arms, or of a face asked for in pitFaces
+        if(hasArm || settings.pitFaces.includes(face))
+        {
+            const disc = [];
+            for(let j = 0; j < around; j++)
+            {
+                const [directionU, directionV] = getDirection(2 * Math.PI * j / around);
+                disc.push([radius * directionU, radius * directionV]);
+            }
+            shapesByFace[face].push(disc);
+        }
+    }
+    // #endregion the shapes of the openings
+
+    // #region the faces
+    const square = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+    for(let face = 0; face < 6; face++)
+    {
+        const normal = FACE_NORMALS[face];
+        const axis = Math.floor(face / 2);
+        const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
+
+        // the square minus every opening : a list of polygons, each an outer ring followed by its holes, with every ring closed by repeating its first point
+        const polygons = shapesByFace[face].length === 0 ? [[square]] : polygonClipping.difference([square], ...shapesByFace[face].map((shape) => [shape]));
+
+        for(const polygon of polygons)
+        {
+            const rings = polygon.map((points) =>
+            {
+                const first = points[0];
+                const last = points[points.length - 1];
+                return (first[0] === last[0] && first[1] === last[1]) ? points.slice(0, -1) : points;
+            });
+            const contour = rings[0];
+            const holes = rings.slice(1);
+
+            const ids = [...contour, ...holes.flat()].map(([u, v]) =>
+            {
+                const position = [0, 0, 0];
+                position[axis] = normal[axis] * 0.5;
+                position[axisU] = u;
+                position[axisV] = v;
+                return builder.addVertex(position, normal);
+            });
+
+            // the indices refer to the contour's points followed by each hole's
+            const triangles = THREE.ShapeUtils.triangulateShape(contour.map(([u, v]) => new THREE.Vector2(u, v)), holes.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
+            for(const [a, b, c] of triangles)
+            {
+                builder.addTriangle(ids[a], ids[b], ids[c]);
+            }
+        }
+    }
+    // #endregion the faces
+
+    return builder.toBufferGeometry();
+}
+
 // position, normal, index ; unit cube spanning [-0.5, 0.5]
 // supports a plain cube (mask 0n) and, on each face, a single arm or a pair of opposite arms (a straight run across it) so far
+// with the temporary skipInterior option, only the faces with their openings are built, for any arm data (see generateShellGeometry)
 export function generateBlockGeometry(mask, options)
 {
     const settings = {...DEFAULT_GEOMETRY_OPTIONS, ...options};
+    if(settings.skipInterior)
+    {
+        return generateShellGeometry(mask, settings);
+    }
     const builder = createMeshBuilder();
 
     // #region find the arms
@@ -593,4 +724,157 @@ export function generateBlockGeometry(mask, options)
     // the stub lines below are now unreachable
     console.error("[voxel-channels] not implemented: generateBlockGeometry");
     return new THREE.BufferGeometry();
+}
+
+// TEMPORARY SPIKE, not part of the pipeline : a cube whose +Z face carries two arms that meet at an angle, an L
+// arm 1 (-X) runs from the left edge to the center, arm 2 (+Y) from the top edge to the center, with the pit in the middle
+// the corner where the two arms cross is a small grid whose depth is that of the deeper arm at each point, which is an approximation of the real crossing
+// it exists to see how the open problem of angled arms could look
+export function generateLShapeSpikeGeometry(options)
+{
+    const settings = {...DEFAULT_GEOMETRY_OPTIONS, ...options};
+    const builder = createMeshBuilder();
+    const radius = settings.gutterRadius;
+    const ring = generateChannelCrossSection(radius, settings.segments, "gutter");
+
+    // the grid below needs the ring's lowest point at x = 0, which only exists when the segment count is even
+    if(ring.length % 2 === 0)
+    {
+        console.error("[voxel-channels] generateLShapeSpikeGeometry: needs an even segment count, a plain cube is returned");
+        for(let face = 0; face < 6; face++)
+        {
+            addPlainFace(builder, face);
+        }
+        return builder.toBufferGeometry();
+    }
+
+    // the other faces : -X and +Y are notched by the two arms, the rest are plain
+    addNotchedFace(builder, 1, [{armFace: 4, arm: 1}], ring);
+    addNotchedFace(builder, 2, [{armFace: 4, arm: 2}], ring);
+    for(const face of [0, 3, 5])
+    {
+        addPlainFace(builder, face);
+    }
+
+    // #region the grooves, on the +Z face, written in x and y (the depth is measured down from the surface at z = 0.5)
+    // lateral[i] : where ring point i lies across its groove, as a y for arm 1 or an x for arm 2 ; both run from -r to +r
+    // depths[i] : how far below the surface it is
+    const segments = ring.length - 1;
+    const half = segments / 2;
+    const lateral = ring.map(([across]) => -across);
+    lateral[half] = 0;
+    const depths = ring.map(([across, depth]) => -depth);
+
+    // the normals point from the groove wall toward its axis, which is in the air
+    const getArm1Normal = (y, depth) => [0, -y / radius, depth / radius];
+    const getArm2Normal = (x, depth) => [-x / radius, 0, depth / radius];
+    const addPoint = (x, y, depth, normal) => builder.addVertex([x, y, 0.5 - depth], normal);
+
+    // a strip of two columns of ring points, joined by quads
+    function addStrip(columns)
+    {
+        for(let i = 0; i < segments; i++)
+        {
+            builder.addTriangle(columns[0][i], columns[1][i], columns[1][i + 1]);
+            builder.addTriangle(columns[0][i], columns[1][i + 1], columns[0][i + 1]);
+        }
+    }
+
+    // arm 1 from the left edge to the corner : the full ring swept along x, from -0.5 to -r
+    addStrip([-0.5, -radius].map((x) => ring.map((point, i) => addPoint(x, lateral[i], depths[i], getArm1Normal(lateral[i], depths[i])))));
+
+    // arm 2 from the top edge to the corner : the full ring swept along y, from 0.5 down to r
+    addStrip([0.5, radius].map((y) => ring.map((point, i) => addPoint(lateral[i], y, depths[i], getArm2Normal(lateral[i], depths[i])))));
+
+    // the corner : x from -r to 0, y from -r to r, as a grid with a vertex at every ring point in each direction
+    // below the middle only arm 1 is there ; above it the surface is as deep as the deeper of the two arms at that point
+    const corner = [];
+    for(let p = 0; p <= half; p++)
+    {
+        corner.push([]);
+        for(let j = 0; j <= segments; j++)
+        {
+            const depth = j < half ? depths[j] : Math.max(depths[p], depths[j]);
+            const normal = (j < half || depths[j] >= depths[p]) ? getArm1Normal(lateral[j], depth) : getArm2Normal(lateral[p], depth);
+            corner[p].push(addPoint(lateral[p], lateral[j], depth, normal));
+        }
+    }
+    for(let p = 0; p < half; p++)
+    {
+        for(let j = 0; j < segments; j++)
+        {
+            // the cells on the line where the two arms are equally deep are split along that line
+            if(p + j + 1 === segments)
+            {
+                builder.addTriangle(corner[p + 1][j], corner[p][j + 1], corner[p][j]);
+                builder.addTriangle(corner[p + 1][j], corner[p][j + 1], corner[p + 1][j + 1]);
+            }
+            else
+            {
+                builder.addTriangle(corner[p][j], corner[p + 1][j], corner[p + 1][j + 1]);
+                builder.addTriangle(corner[p][j], corner[p + 1][j + 1], corner[p][j + 1]);
+            }
+        }
+    }
+
+    // arm 2 past the middle : x from 0 to r, y from 0 to r, where only arm 2 is there
+    const beside = [];
+    for(let i = half; i <= segments; i++)
+    {
+        beside.push([]);
+        for(let j = half; j <= segments; j++)
+        {
+            beside[i - half].push(addPoint(lateral[i], lateral[j], depths[i], getArm2Normal(lateral[i], depths[i])));
+        }
+    }
+    for(let a = 0; a < half; a++)
+    {
+        for(let b = 0; b < half; b++)
+        {
+            builder.addTriangle(beside[a][b], beside[a + 1][b], beside[a + 1][b + 1]);
+            builder.addTriangle(beside[a][b], beside[a + 1][b + 1], beside[a][b + 1]);
+        }
+    }
+    // #endregion the grooves
+
+    // the quarter of the pit that neither arm covers : x > 0 and y < 0, so angles from -90 degrees to 0 (on the +Z face, u is X and v is Y)
+    if(!addDome(builder, 4, ring, radius, -Math.PI / 2, 0))
+    {
+        return builder.toBufferGeometry();
+    }
+
+    // the rim of that quarter dome, from (0, -r) to (r, 0)
+    const around = (ring.length - 1) * 2;
+    const rim = [];
+    for(let j = 0; j <= Math.round(around / 4); j++)
+    {
+        const [directionU, directionV] = getDirection(-Math.PI / 2 + 2 * Math.PI * j / around);
+        rim.push([radius * directionU, radius * directionV]);
+    }
+
+    // the flat +Z face is two pieces : the big L-shaped one, and the small square left in the top-left corner, between the two arms and the cube's corner
+    function addFlatPolygon(contour)
+    {
+        const ids = contour.map(([u, v]) => builder.addVertex([u, v, 0.5], FACE_NORMALS[4]));
+        const triangles = THREE.ShapeUtils.triangulateShape(contour.map(([u, v]) => new THREE.Vector2(u, v)), []);
+        for(const [a, b, c] of triangles)
+        {
+            builder.addTriangle(ids[a], ids[b], ids[c]);
+        }
+    }
+    // its edges along the arms carry the same extra points as the grids beside them, so that no gaps open
+    const wallPoints = [];
+    for(let j = segments; j > half; j--)
+    {
+        wallPoints.push([radius, lateral[j]]);
+    }
+    const floorPoints = [];
+    for(let p = half - 1; p >= 0; p--)
+    {
+        floorPoints.push([lateral[p], -radius]);
+    }
+    addFlatPolygon([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [radius, 0.5], ...wallPoints, ...[...rim].reverse(), ...floorPoints, [-0.5, -radius]]);
+    addFlatPolygon([[-0.5, radius], [-radius, radius], [-radius, 0.5], [-0.5, 0.5]]);
+
+    return builder.toBufferGeometry();
 }
