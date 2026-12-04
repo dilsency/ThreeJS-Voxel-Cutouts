@@ -222,8 +222,11 @@ describe("generateBlockGeometry, two opposite arms on each of the front and back
         const conflictingGeometry = generateBlockGeometry(conflictingMask, {gutterRadius: 0.1, segments: 4, style: "swept"});
         expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
-        // not asserted closed : the troughs of faces 0, 4 and 5 meet at the cube's corner edges, where their walls overlap and leave a small seam
-        // known limitation of the trough, to solve when troughs from different faces touch
+        // the troughs of faces 0 and 4, and of faces 0 and 5, meet at a cube edge each, and stop where the other one's removed volume begins
+        for(const count of getEdgeUseCounts(conflictingGeometry).values())
+        {
+            expect(count).toBe(2);
+        }
         expect(getTriangleCount(conflictingGeometry)).toBeGreaterThan(12);
         expectUnitCubeBounds(conflictingGeometry);
         expectUnitNormals(conflictingGeometry);
@@ -469,6 +472,40 @@ describe("generateBlockGeometry with trough : the openings get vertical walls an
             expectUnitNormals(geometry);
         });
     }
+
+    // troughs that meet at a cube edge : horizontal arms on the four side faces make a ring, and meet at the four vertical edges
+    // every profile, from the flat one to a nearly pointed V, must still give a closed mesh
+    const ringMask = getMask([[0, 2], [0, 3], [1, 2], [1, 3], [4, 0], [4, 1], [5, 0], [5, 1]]);
+    const ringProfiles = [
+        {name: "flat", troughWallFraction: 1, troughInsetFraction: 0},
+        {name: "sloped", troughWallFraction: 0.5, troughInsetFraction: 0.5},
+        {name: "pointed", troughWallFraction: 0, troughInsetFraction: 0.9},
+    ];
+    for(const profile of ringProfiles)
+    {
+        it("is closed where troughs meet at the cube's edges, " + profile.name + " profile, for the ring of horizontal arms", () =>
+        {
+            const geometry = generateBlockGeometry(ringMask, {...options, ...profile});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+            expect(getSignedVolume(geometry)).toBeLessThan(1);
+            expect(getSignedVolume(geometry)).toBeGreaterThan(0.8);
+            expectUnitCubeBounds(geometry);
+            expectUnitNormals(geometry);
+        });
+    }
+
+    it("is closed where only two troughs meet at one cube edge", () =>
+    {
+        // face 0 (+X) arm 2 (+Z) exits through face 4 (+Z), and face 4 arm 0 (+X) exits through face 0
+        const geometry = generateBlockGeometry(getMask([[0, 2], [4, 0]]), {...options, troughWallFraction: 0.5, troughInsetFraction: 0.5});
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    });
 
     // the sloped profile : a vertical wall down to half the depth, then a slope in to a floor that is half the radius narrower on each side
     // the removed volume lies between the openings' area times the wall depth and times the full depth

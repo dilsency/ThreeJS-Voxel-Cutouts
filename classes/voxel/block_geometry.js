@@ -624,6 +624,10 @@ function generateShellGeometry(mask, settings)
     // the outline comes from the same union as the faces, so any combination of arms works without special cases
     if(settings.style === "trough")
     {
+        // armsMeet[a][b] : face a has an arm that exits through face b, and face b has an arm that exits through face a, so their troughs both reach the edge they share
+        const armsExitTo = [0, 1, 2, 3, 4, 5].map((face) => [0, 1, 2, 3].filter((arm) => hasBit(mask, getArmBitIndex(face, arm))).map((arm) => getArmTargetFace(face, arm)));
+        const armsMeet = [0, 1, 2, 3, 4, 5].map((a) => [0, 1, 2, 3, 4, 5].map((b) => armsExitTo[a].includes(b) && armsExitTo[b].includes(a)));
+
         for(let face = 0; face < 6; face++)
         {
             if(openingsByFace[face].length === 0)
@@ -634,12 +638,29 @@ function generateShellGeometry(mask, settings)
             const normal = FACE_NORMALS[face];
             const axis = Math.floor(face / 2);
             const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
+            // where this face's trough meets the trough of a neighbor face at their shared cube edge, the two stop where the other one's removed volume begins
+            // with the same profile on both, that is the diagonal plane through the edge : a point on the edge, at a depth below the face, moves that far along the face, away from the edge
+            // so the walls, the slopes and the floor of both troughs meet along the same lines, like the bend of a pipe
+            const meetsNeighborTrough = (neighborAxis, sign) => armsMeet[face][2 * neighborAxis + (sign > 0 ? 0 : 1)];
             const getPosition = (u, v, down) =>
             {
+                let shiftedU = u;
+                let shiftedV = v;
+                if(down > 0)
+                {
+                    if(Math.abs(Math.abs(u) - 0.5) < 1e-9 && meetsNeighborTrough(axisU, u))
+                    {
+                        shiftedU = u - Math.sign(u) * down;
+                    }
+                    if(Math.abs(Math.abs(v) - 0.5) < 1e-9 && meetsNeighborTrough(axisV, v))
+                    {
+                        shiftedV = v - Math.sign(v) * down;
+                    }
+                }
                 const position = [0, 0, 0];
                 position[axis] = normal[axis] * (0.5 - down);
-                position[axisU] = u;
-                position[axisV] = v;
+                position[axisU] = shiftedU;
+                position[axisV] = shiftedV;
                 return position;
             };
 

@@ -155,6 +155,9 @@ function init()
             [[[4, 0], [4, 1], [4, 2]], -2],
             [[[4, 0], [4, 1], [4, 2], [4, 3]], 0],
             [[[4, 0], [4, 1], [1, 1]], 2],
+            // horizontal arms on every face except the top and bottom : faces 0 and 1 (+X, -X) have arms 2 and 3 (+Z, -Z), faces 4 and 5 (+Z, -Z) have arms 0 and 1 (+X, -X)
+            // together they run as a ring around the block, and meet at its four vertical corner edges
+            [[[0, 2], [0, 3], [1, 2], [1, 3], [4, 0], [4, 1], [5, 0], [5, 1]], 4],
         ];
         for(const [arms, x] of shapeBlocks)
         {
