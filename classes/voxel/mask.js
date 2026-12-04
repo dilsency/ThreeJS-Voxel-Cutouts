@@ -6,21 +6,21 @@
 
 export const AUTHORED_BITS = 30;
 
-export function tubeBit(face)
+export function getTubeBitIndex(face)
 {
-    console.error("[voxel-channels] not implemented: tubeBit");
+    console.error("[voxel-channels] not implemented: getTubeBitIndex");
     return 0;
 }
 
-export function armBit(face, arm)
+export function getArmBitIndex(face, arm)
 {
-    console.error("[voxel-channels] not implemented: armBit");
+    console.error("[voxel-channels] not implemented: getArmBitIndex");
     return 0;
 }
 
-export function carveBit(edge)
+export function getCarveBitIndex(edge)
 {
-    console.error("[voxel-channels] not implemented: carveBit");
+    console.error("[voxel-channels] not implemented: getCarveBitIndex");
     return 0;
 }
 
@@ -30,8 +30,8 @@ export function hasBit(mask, bit)
     return false;
 }
 
-export function withBit(mask, bit, on)
+export function getMaskWithBit(mask, bit, on)
 {
-    console.error("[voxel-channels] not implemented: withBit");
+    console.error("[voxel-channels] not implemented: getMaskWithBit");
     return 0n;
 }

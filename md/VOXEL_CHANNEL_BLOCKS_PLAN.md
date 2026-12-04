@@ -40,31 +40,31 @@
 
 ## First visible example (a fixed slice of Task 8, buildable early)
 
-Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries an **L-shaped gutter**: an arm from the face centre to the left edge midpoint and an arm from the centre to the top edge midpoint, joined by a sphere patch at the centre. It is built with the real generator (`channelCrossSection`, arm sweep, elbow patch, face triangulation) from a hardcoded authored mask (`armBit(face, left) | armBit(face, top)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: other faces, tubes, rotations and canonical key, cache, neighbour rules.
+Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries an **L-shaped gutter**: an arm from the face centre to the left edge midpoint and an arm from the centre to the top edge midpoint, joined by a sphere patch at the centre. It is built with the real generator (`channelCrossSection`, arm sweep, elbow patch, face triangulation) from a hardcoded authored mask (`getArmBitIndex(face, left) | getArmBitIndex(face, top)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: other faces, tubes, rotations and canonical key, cache, neighbour rules.
 
 ---
 
-### Task 1: Project scaffold, ports and authored-mask bit layout
+### Task 1: Project scaffold, cube topology and authored-mask bit layout
 
 **Files:**
 - Create: `package.json` (scripts `dev`, `test`), `vite.config.js`, `index.html`
-- Create: `classes/voxel/ports.js`, `classes/voxel/mask.js`
-- Test: `tests/voxel/ports.test.js`, `tests/voxel/mask.test.js`
+- Create: `classes/voxel/cube_topology.js`, `classes/voxel/mask.js`
+- Test: `tests/voxel/cube_topology.test.js`, `tests/voxel/mask.test.js`
 
 **Interfaces:**
-- Produces (`ports.js`): `FACE_NORMALS: [number,number,number][]`, `oppositeFace(face: number): number`, `armDirection(face: number, arm: number): [number,number,number]`, `armTargetFace(face: number, arm: number): number`, `armIndexFor(face: number, targetFace: number): number`, `EDGES: [number,number][]` (12 entries), `edgeIndex(faceA: number, faceB: number): number` (order-insensitive).
-- Produces (`mask.js`): `tubeBit(face)`, `armBit(face, arm)`, `carveBit(edge)` returning bit positions; `hasBit(mask: bigint, bit: number): boolean`; `withBit(mask: bigint, bit: number, on: boolean): bigint`; `AUTHORED_BITS = 30`.
+- Produces (`cube_topology.js`): `FACE_NORMALS: [number,number,number][]`, `getOppositeFace(face: number): number`, `getArmDirection(face: number, arm: number): [number,number,number]`, `getArmTargetFace(face: number, arm: number): number`, `getArmIndexFor(face: number, targetFace: number): number`, `EDGES: [number,number][]` (12 entries), `getEdgeIndex(faceA: number, faceB: number): number` (order-insensitive).
+- Produces (`mask.js`): `getTubeBitIndex(face)`, `getArmBitIndex(face, arm)`, `getCarveBitIndex(edge)` returning bit positions; `hasBit(mask: bigint, bit: number): boolean`; `getMaskWithBit(mask: bigint, bit: number, on: boolean): bigint`; `AUTHORED_BITS = 30`.
 
 - [ ] **Step 1: `git init`, scaffold Vite and Vitest, and write the failing tests**
-  - `EDGES.length === 12`; `edgeIndex(0,2) === 0`, `edgeIndex(2,0) === 0`, `edgeIndex(3,5) === 11`.
-  - `armTargetFace(0, 0) === 2`; `armTargetFace(2, 1) === 1`; `armIndexFor(0, 2) === 0`.
-  - `armDirection(4, 3)` equals `[0,-1,0]` (face +Z arms: +X,-X,+Y,-Y, so arm 3 is -Y).
-  - `tubeBit(5) === 5`, `armBit(0,0) === 6`, `armBit(5,3) === 29`, `carveBit(11) === 41`.
-  - `withBit(0n, 7, true)` then `hasBit(..., 7)` is true and `withBit(..., 7, false) === 0n`.
+  - `EDGES.length === 12`; `getEdgeIndex(0,2) === 0`, `getEdgeIndex(2,0) === 0`, `getEdgeIndex(3,5) === 11`.
+  - `getArmTargetFace(0, 0) === 2`; `getArmTargetFace(2, 1) === 1`; `getArmIndexFor(0, 2) === 0`.
+  - `getArmDirection(4, 3)` equals `[0,-1,0]` (face +Z arms: +X,-X,+Y,-Y, so arm 3 is -Y).
+  - `getTubeBitIndex(5) === 5`, `getArmBitIndex(0,0) === 6`, `getArmBitIndex(5,3) === 29`, `getCarveBitIndex(11) === 41`.
+  - `getMaskWithBit(0n, 7, true)` then `hasBit(..., 7)` is true and `getMaskWithBit(..., 7, false) === 0n`.
 - [ ] **Step 2: Run `npm test`; expect FAIL (modules missing)**
-- [ ] **Step 3: Implement `ports.js` and `mask.js` with the signatures above**
+- [ ] **Step 3: Implement `cube_topology.js` and `mask.js` with the signatures above**
 - [ ] **Step 4: Run `npm test`; expect PASS**
-- [ ] **Step 5: Commit** (`feat: ports and mask bit layout`)
+- [ ] **Step 5: Commit** (`feat: cube topology and mask bit layout`)
 
 ### Task 2: The 24 rotations and the canonical key
 
@@ -73,7 +73,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 - Test: `tests/voxel/rotations.test.js`
 
 **Interfaces:**
-- Consumes: `ports.js` (`FACE_NORMALS`, `armDirection`, `armIndexFor`, `EDGES`, `edgeIndex`), `mask.js` (bit helpers).
+- Consumes: `cube_topology.js` (`FACE_NORMALS`, `getArmDirection`, `getArmIndexFor`, `EDGES`, `getEdgeIndex`), `mask.js` (bit helpers).
 - Produces: `ROTATION_COUNT = 24`; `rotateMask(mask: bigint, rotation: number): bigint` (rotation 0 is the identity); `canonicalize(mask: bigint): { key: bigint, rotation: number }` where `rotateMask(key, rotation) === mask` and `key` is the smallest value among the 24 rotations of `mask`; `rotationMatrix(rotation: number): number[]` (9 numbers, row-major, proper rotation matrix for the instance transform).
 
 - [ ] **Step 1: Write the failing tests**
@@ -113,11 +113,11 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 - Test: `tests/voxel/effective_mask.test.js`
 
 **Interfaces:**
-- Consumes: `World`, `ports.js`, `mask.js`.
+- Consumes: `World`, `cube_topology.js`, `mask.js`.
 - Produces: `computeEffectiveMask(world: World, x: number, y: number, z: number): bigint` (`0n` for air). Rules in this task: tube bits copied unchanged; an arm bit on face `f` is cleared when the neighbour in direction `f` is solid; the convex carve bit for edge `(f,g)` is set when both arms (face `f` toward `g`, face `g` toward `f`) are authored, both neighbours in directions `f` and `g` are air, and the diagonal cell (`f+g`) is air.
 
 - [ ] **Step 1: Write the failing tests**
-  - A block with a +Y arm toward +X and a +X arm toward +Y, all neighbours air: effective mask has `carveBit(edgeIndex(0,2))` set (convex lip).
+  - A block with a +Y arm toward +X and a +X arm toward +Y, all neighbours air: effective mask has `getCarveBitIndex(getEdgeIndex(0,2))` set (convex lip).
   - Same block with the diagonal cell `(+1,+1,0)` solid: no carve bit (saddle).
   - Neighbour above (+Y) solid: the +Y face's arm bits are cleared, tube bits on that face are kept. Then `setBlock` that neighbour to air: the arm bits return. (Review Focus 2)
   - Authored mask is never modified: `getAuthoredMask` is unchanged after both computations.
@@ -136,7 +136,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 
 **Interfaces:**
 - Produces: `classifyEdgeCells(cells: [boolean,boolean,boolean,boolean]): 'empty'|'solid'|'flush'|'convex'|'concave'|'saddle'`, where `cells` lists the four cells around an edge line in cyclic order and `true` is solid. Zero solid = `empty`; four = `solid`; one = `convex`; three = `concave`; two adjacent in the cycle = `flush`; two opposite = `saddle`.
-- Modifies: `computeEffectiveMask` gains the concave rule. For a solid block G at `p` and edge `(f,g)`: set `carveBit(edgeIndex(f,g))` when the cell at `p+f+g` is air, the cell at `p+f` is solid and has an authored arm on its face `g` pointing in direction `-f`, and the cell at `p+g` is solid and has an authored arm on its face `f` pointing in direction `-g`. G's own arms are irrelevant.
+- Modifies: `computeEffectiveMask` gains the concave rule. For a solid block G at `p` and edge `(f,g)`: set `getCarveBitIndex(getEdgeIndex(f,g))` when the cell at `p+f+g` is air, the cell at `p+f` is solid and has an authored arm on its face `g` pointing in direction `-f`, and the cell at `p+g` is solid and has an authored arm on its face `f` pointing in direction `-g`. G's own arms are irrelevant.
 
 - [ ] **Step 1: Write the failing tests**
   - `classifyEdgeCells` truth table covering all 16 patterns, for example `[true,false,false,false] → 'convex'`, `[true,true,false,false] → 'flush'`, `[true,false,true,false] → 'saddle'`, `[true,true,true,false] → 'concave'`.
@@ -173,7 +173,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 - Test: `tests/voxel/channel_graph.test.js`
 
 **Interfaces:**
-- Consumes: `computeEffectiveMask`, `classifyEdgeCells`, `ports.js`.
+- Consumes: `computeEffectiveMask`, `classifyEdgeCells`, `cube_topology.js`.
 - Produces: `coreId(x,y,z): string`, `facePortId(x,y,z,face): string`, `edgeNodeId(x,y,z,edge): string` (world edge midpoint in doubled coordinates `2*(x,y,z) + normal(f) + normal(g)`, so every cell around an edge line yields the same id); `buildGraph(world: World, bounds: {min: number[], max: number[]}): ChannelGraph`; `ChannelGraph#hasNode(id): boolean`, `#neighbors(id): string[]`, `#connected(a: string, b: string): boolean`.
 - Links: each tube bit joins `coreId` to `facePortId`; each effective arm joins `facePortId` to `edgeNodeId`, except when the edge classifies as `saddle`; two adjacent blocks both with a tube toward each other join their face ports.
 
@@ -197,7 +197,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 - Test: `tests/voxel/block_geometry.test.js`
 
 **Interfaces:**
-- Consumes: `mask.js`, `ports.js`.
+- Consumes: `mask.js`, `cube_topology.js`.
 - Produces: `DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.25, tubeRadius: 0.25, segments: 16 }`; `generateBlockGeometry(mask: bigint, options?: Partial<typeof DEFAULT_GEOMETRY_OPTIONS>): THREE.BufferGeometry` (position, normal, index; unit cube spanning [-0.5,0.5]).
 - Also produces: `channelCrossSection(radius: number, segments: number, kind: 'gutter'|'tube'): Array<[number, number]>`, the ring of 2D points describing a channel sliced across (half-circle for a gutter, full circle for a tube). Every arm, tube and carve piece takes its ring from this one function.
 - Shape rules: each tube bit sweeps the tube ring from the face centre to the core; each arm bit sweeps the gutter ring (axis in the face plane) from the face centre to the edge midpoint, so only the notch lies inside the cube; arms on one face meet at the face centre in a sphere patch of `gutterRadius`; each carve bit adds one sphere octant of `gutterRadius` at the edge midpoint; the flat face regions are triangulated around the groove outlines. Boolean CSG is not used.
@@ -206,7 +206,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
   - Mask `0n`: bounding box exactly [-0.5,0.5] on all axes and exactly 12 triangles.
   - One tube bit and one arm bit each give more than 12 triangles, same bounding box, and every normal has length 1 within 1e-3 and no NaN.
   - A carve-bit-only mask gives more than 12 triangles.
-  - **Seam test:** block A with face +Y arm toward +X (`armBit(2,0)`) and block B with face +Y arm toward -X (`armBit(2,1)`). The set of `(y,z)` pairs of A's vertices at `x = 0.5`, rounded to 1e-4, equals the set of `(y,z)` pairs of B's vertices at `x = -0.5`.
+  - **Seam test:** block A with face +Y arm toward +X (`getArmBitIndex(2,0)`) and block B with face +Y arm toward -X (`getArmBitIndex(2,1)`). The set of `(y,z)` pairs of A's vertices at `x = 0.5`, rounded to 1e-4, equals the set of `(y,z)` pairs of B's vertices at `x = -0.5`.
 - [ ] **Step 2: Run the tests; expect FAIL**
 - [ ] **Step 3: Implement `channelCrossSection` and `generateBlockGeometry` procedurally** (swept rings, sphere patches, face triangulation; spec section 6). Additional tests: the mesh for an L-shaped mask (see "First visible example") is closed (every edge shared by exactly two triangles) with outward-facing normals, and the arm rings meet the elbow patch with coincident vertices.
 - [ ] **Step 4: Run the tests; expect PASS**
@@ -307,5 +307,5 @@ a voxel grid.
 ## Self-review notes
 
 - **Spec coverage:** section 4 (Tasks 1-2), section 5 (Tasks 4-5, graph Task 7), section 6 (Tasks 8-9), section 7 (Task 3, reduced to plain typed arrays; palette, run-length saves and workers deferred), section 8 graph (Task 7). Sections 8b-8e are covered by the separate plans listed at the top.
-- **Types:** `canonicalize` returns `{key, rotation}` in Tasks 2, 9 and 10; edge helpers use `edgeIndex(f,g)` everywhere; node ids all come from the three id helpers in Task 7.
+- **Types:** `canonicalize` returns `{key, rotation}` in Tasks 2, 9 and 10; edge helpers use `getEdgeIndex(f,g)` everywhere; node ids all come from the three id helpers in Task 7.
 - **Proportion:** plan is code-light (signatures, test names and assertions only).
