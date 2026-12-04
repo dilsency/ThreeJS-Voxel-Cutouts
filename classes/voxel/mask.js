@@ -14,6 +14,9 @@ export function getTubeBitIndex(face)
 
 export function getArmBitIndex(face, arm)
 {
+    return 6 + face * 4 + arm;
+
+    // the stub lines below are now unreachable
     console.error("[voxel-channels] not implemented: getArmBitIndex");
     return 0;
 }
@@ -26,12 +29,19 @@ export function getCarveBitIndex(edge)
 
 export function hasBit(mask, bit)
 {
+    return ((mask >> BigInt(bit)) & 1n) === 1n;
+
+    // the stub lines below are now unreachable
     console.error("[voxel-channels] not implemented: hasBit");
     return false;
 }
 
 export function getMaskWithBit(mask, bit, on)
 {
+    const flag = 1n << BigInt(bit);
+    return on ? (mask | flag) : (mask & ~flag);
+
+    // the stub lines below are now unreachable
     console.error("[voxel-channels] not implemented: getMaskWithBit");
     return 0n;
 }

@@ -6,6 +6,8 @@ export class World
     // #region privates
     // "cx,cy,cz" -> Uint16Array(16 * 16 * 16)
     #chunks = new Map();
+    // "cx,cy,cz" -> Map(local index -> authored mask as a bigint) ; sparse, only blocks that have channels
+    #masks = new Map();
     // #endregion privates
 
     // #region minimal real bodies
@@ -35,6 +37,12 @@ export class World
             this.#chunks.set(key, chunk);
         }
         chunk[this.#localIndex(x, y, z)] = id;
+
+        // replacing a block with air clears its authored mask
+        if(id === 0)
+        {
+            this.#masks.get(key)?.delete(this.#localIndex(x, y, z));
+        }
     }
 
     isSolid(x, y, z)
@@ -55,23 +63,42 @@ export class World
             callback(cx * CHUNK_SIZE + lx, cy * CHUNK_SIZE + ly, cz * CHUNK_SIZE + lz, chunk[i]);
         }
     }
-    // #endregion minimal real bodies
 
-    // #region stubs
     // 0n when none
     getAuthoredMask(x, y, z)
     {
-        console.error("[voxel-channels] not implemented: World.getAuthoredMask");
-        return 0n;
+        const [cx, cy, cz] = this.chunkCoords(x, y, z);
+        return this.#masks.get(cx + "," + cy + "," + cz)?.get(this.#localIndex(x, y, z)) ?? 0n;
     }
 
     // returns false and does nothing when the block is air
     setAuthoredMask(x, y, z, mask)
     {
-        console.error("[voxel-channels] not implemented: World.setAuthoredMask");
-        return false;
+        // #region early return
+        if(!this.isSolid(x, y, z)){return false;}
+        // #endregion early return
+
+        const [cx, cy, cz] = this.chunkCoords(x, y, z);
+        const key = cx + "," + cy + "," + cz;
+        let masks = this.#masks.get(key);
+        if(masks == null)
+        {
+            masks = new Map();
+            this.#masks.set(key, masks);
+        }
+
+        // a mask of 0n is the same as no mask
+        if(mask === 0n)
+        {
+            masks.delete(this.#localIndex(x, y, z));
+        }
+        else
+        {
+            masks.set(this.#localIndex(x, y, z), mask);
+        }
+        return true;
     }
-    // #endregion stubs
+    // #endregion minimal real bodies
 
     // #region methods private
     #localIndex(x, y, z)

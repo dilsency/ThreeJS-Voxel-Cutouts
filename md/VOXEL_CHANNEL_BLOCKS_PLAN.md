@@ -40,7 +40,7 @@
 
 ## First visible example (a fixed slice of Task 8, buildable early)
 
-Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries an **L-shaped gutter**: an arm from the face centre to the left edge midpoint and an arm from the centre to the top edge midpoint, joined by a sphere patch at the centre. It is built with the real generator (`generateChannelCrossSection`, arm sweep, elbow patch, face triangulation) from a hardcoded authored mask (`getArmBitIndex(face, left) | getArmBitIndex(face, top)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: other faces, tubes, rotations and canonical key, cache, neighbour rules.
+Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries a **straight half-pipe gutter** running horizontally across its middle, from the left edge to the right edge: an arm from the face centre to the left edge midpoint and an arm from the centre to the right edge midpoint (on the +Z face, face 4, arms 1 and 0). Because the gutter runs edge to edge, there is no elbow and no end cap: the face is just three strips (flat above, the groove, flat below). It is built with the real generator (`generateChannelCrossSection`, arm sweep, face triangulation) from a hardcoded authored mask (`getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: the L-shaped gutter and its elbow patch (the next step after this one), other faces, tubes, rotations and canonical key, cache, neighbour rules.
 
 ---
 
@@ -208,7 +208,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
   - A carve-bit-only mask gives more than 12 triangles.
   - **Seam test:** block A with face +Y arm toward +X (`getArmBitIndex(2,0)`) and block B with face +Y arm toward -X (`getArmBitIndex(2,1)`). The set of `(y,z)` pairs of A's vertices at `x = 0.5`, rounded to 1e-4, equals the set of `(y,z)` pairs of B's vertices at `x = -0.5`.
 - [ ] **Step 2: Run the tests; expect FAIL**
-- [ ] **Step 3: Implement `generateChannelCrossSection` and `generateBlockGeometry` procedurally** (swept rings, sphere patches, face triangulation; spec section 6). Additional tests: the mesh for an L-shaped mask (see "First visible example") is closed (every edge shared by exactly two triangles) with outward-facing normals, and the arm rings meet the elbow patch with coincident vertices.
+- [ ] **Step 3: Implement `generateChannelCrossSection` and `generateBlockGeometry` procedurally** (swept rings, sphere patches, face triangulation; spec section 6). Additional tests: the mesh for the straight left-right gutter mask (see "First visible example") is closed (every edge shared by exactly two triangles) with outward-facing normals. When the L shape and its elbow patch are added, extend the closed-mesh test to the L mask and add a test that the arm rings meet the elbow patch with coincident vertices.
 - [ ] **Step 4: Run the tests; expect PASS**
 - [ ] **Step 5: Commit** (`feat: block geometry generator`)
 

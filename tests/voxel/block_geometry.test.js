@@ -1,5 +1,165 @@
 import {describe, it, expect, vi} from "vitest";
-import {generateChannelCrossSection} from "../../classes/voxel/block_geometry.js";
+import {generateChannelCrossSection, generateBlockGeometry} from "../../classes/voxel/block_geometry.js";
+import {getArmBitIndex, getMaskWithBit} from "../../classes/voxel/mask.js";
+
+// #region helpers
+function getTriangleCount(geometry)
+{
+    return geometry.index.count / 3;
+}
+
+function getPositionKey(geometry, vertexIndex)
+{
+    const position = geometry.getAttribute("position");
+    // rounded, so that vertices at the same place in different faces count as one
+    return [position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)].map((value) => Math.round(value * 1e5) + 0).join(",");
+}
+
+// every edge of a closed mesh is shared by exactly two triangles
+function getEdgeUseCounts(geometry)
+{
+    const counts = new Map();
+    const index = geometry.index;
+    for(let i = 0; i < index.count; i += 3)
+    {
+        const keys = [0, 1, 2].map((corner) => getPositionKey(geometry, index.getX(i + corner)));
+        for(let corner = 0; corner < 3; corner++)
+        {
+            const edge = [keys[corner], keys[(corner + 1) % 3]].sort().join("|");
+            counts.set(edge, (counts.get(edge) ?? 0) + 1);
+        }
+    }
+    return counts;
+}
+
+// positive when the triangles face outward
+function getSignedVolume(geometry)
+{
+    const position = geometry.getAttribute("position");
+    const index = geometry.index;
+    let volume = 0;
+    for(let i = 0; i < index.count; i += 3)
+    {
+        const [a, b, c] = [0, 1, 2].map((corner) =>
+        {
+            const vertexIndex = index.getX(i + corner);
+            return [position.getX(vertexIndex), position.getY(vertexIndex), position.getZ(vertexIndex)];
+        });
+        volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+    }
+    return volume;
+}
+
+function expectUnitNormals(geometry)
+{
+    const normal = geometry.getAttribute("normal");
+    for(let i = 0; i < normal.count; i++)
+    {
+        const length = Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i));
+        expect(Number.isNaN(length)).toBe(false);
+        expect(length).toBeCloseTo(1, 3);
+    }
+}
+
+function expectUnitCubeBounds(geometry)
+{
+    geometry.computeBoundingBox();
+    expect(geometry.boundingBox.min.toArray()).toEqual([-0.5, -0.5, -0.5]);
+    expect(geometry.boundingBox.max.toArray()).toEqual([0.5, 0.5, 0.5]);
+}
+// #endregion helpers
+
+describe("generateBlockGeometry, plain cube", () =>
+{
+    const geometry = generateBlockGeometry(0n);
+
+    it("has exactly 12 triangles", () =>
+    {
+        expect(getTriangleCount(geometry)).toBe(12);
+    });
+
+    it("spans exactly -0.5 to 0.5 on every axis", () =>
+    {
+        expectUnitCubeBounds(geometry);
+    });
+
+    it("has unit normals and no NaN", () =>
+    {
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed, faces outward and has volume 1", () =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(geometry)).toBeCloseTo(1, 6);
+    });
+});
+
+describe("generateBlockGeometry, straight gutter on the +Z face", () =>
+{
+    // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arms 0 and 1 make a gutter running left to right
+    const mask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
+
+    // the options are passed explicitly, so the expected numbers below do not depend on DEFAULT_GEOMETRY_OPTIONS
+    const options = {gutterRadius: 0.25, segments: 16};
+    const geometry = generateBlockGeometry(mask, options);
+
+    // area of a half-polygon of the given segment count and radius, times the gutter's length of 1
+    const grooveVolume = (options.segments / 2) * options.gutterRadius * options.gutterRadius * Math.sin(Math.PI / options.segments);
+
+    it("has 80 triangles with 16 segments", () =>
+    {
+        expect(getTriangleCount(geometry)).toBe(80);
+    });
+
+    it("keeps the unit cube's bounding box", () =>
+    {
+        expectUnitCubeBounds(geometry);
+    });
+
+    it("has unit normals and no NaN", () =>
+    {
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed : every edge is shared by exactly two triangles", () =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    });
+
+    it("faces outward, and its volume is the cube minus the half-polygon groove", () =>
+    {
+        expect(getSignedVolume(geometry)).toBeCloseTo(1 - grooveVolume, 6);
+    });
+
+    it("works for a gutter on another face and along the other axis", () =>
+    {
+        // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arms 2 and 3 make a gutter running front to back
+        const otherMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(2, 2), true), getArmBitIndex(2, 3), true);
+        const otherGeometry = generateBlockGeometry(otherMask, options);
+        expect(getTriangleCount(otherGeometry)).toBe(80);
+        for(const count of getEdgeUseCounts(otherGeometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(otherGeometry)).toBeCloseTo(1 - grooveVolume, 6);
+    });
+
+    it("ignores unsupported bits and logs an error", () =>
+    {
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const singleArmMask = getMaskWithBit(0n, getArmBitIndex(4, 0), true);
+        expect(getTriangleCount(generateBlockGeometry(singleArmMask))).toBe(12);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+});
 
 describe("generateChannelCrossSection", () =>
 {

@@ -7,6 +7,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 // voxel
 import {World} from "./classes/voxel/world.js";
+import {getArmBitIndex, getMaskWithBit} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer} from "./classes/voxel/chunk_renderer.js";
 
@@ -123,9 +124,11 @@ function init()
         //
         console.log("init world");
 
-        // one plain, uncut cube
+        // one cube with a straight gutter running left to right across its front (+Z) face
+        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arms 0 and 1 are the two ends of the gutter
         world = new World();
         world.setBlock(0, 0, 0, 1);
+        world.setAuthoredMask(0, 0, 0, getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true));
     }
 
     //
