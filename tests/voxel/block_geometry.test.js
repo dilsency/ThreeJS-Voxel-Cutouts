@@ -161,6 +161,69 @@ describe("generateBlockGeometry, straight gutter on the +Z face", () =>
     });
 });
 
+function getGrooveVolume(options)
+{
+    // area of the half-polygon of the ring, times the gutter's length of 1
+    return (options.segments / 2) * options.gutterRadius * options.gutterRadius * Math.sin(Math.PI / options.segments);
+}
+
+describe("generateBlockGeometry, straight gutters on the front and back faces", () =>
+{
+    // faces 4 (+Z) and 5 (-Z), arms 0 and 1 (+X and -X) : both gutters exit through the +X and -X faces
+    let mask = 0n;
+    for(const face of [4, 5])
+    {
+        mask = getMaskWithBit(mask, getArmBitIndex(face, 0), true);
+        mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
+    }
+
+    const options = {gutterRadius: 0.25, segments: 16};
+    const geometry = generateBlockGeometry(mask, options);
+
+    it("has 148 triangles with 16 segments", () =>
+    {
+        // two gutter faces of 36, two faces with two notches each of 36, two plain faces of 2
+        expect(getTriangleCount(geometry)).toBe(148);
+    });
+
+    it("keeps the unit cube's bounding box, has unit normals and no NaN", () =>
+    {
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed : every edge is shared by exactly two triangles", () =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    });
+
+    it("faces outward, and its volume is the cube minus both grooves", () =>
+    {
+        expect(getSignedVolume(geometry)).toBeCloseTo(1 - 2 * getGrooveVolume(options), 6);
+    });
+
+    it("for now ignores a gutter on a face that another gutter notches, and logs one error", () =>
+    {
+        // a straight gutter on the +X face (face 0), arms 2 and 3 (+Z and -Z), exits through the front and back faces
+        // face 0 comes first in the scan, so it is accepted, and the front and back gutters are ignored
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        let conflictingMask = mask;
+        conflictingMask = getMaskWithBit(conflictingMask, getArmBitIndex(0, 2), true);
+        conflictingMask = getMaskWithBit(conflictingMask, getArmBitIndex(0, 3), true);
+        const conflictingGeometry = generateBlockGeometry(conflictingMask, options);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+        for(const count of getEdgeUseCounts(conflictingGeometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(conflictingGeometry)).toBeCloseTo(1 - getGrooveVolume(options), 6);
+    });
+});
+
 describe("generateChannelCrossSection", () =>
 {
     it("gutter has segments + 1 points and tube has exactly segments points", () =>

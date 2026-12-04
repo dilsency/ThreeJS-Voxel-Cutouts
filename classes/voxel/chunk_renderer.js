@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import {generateBlockGeometry} from "./block_geometry.js";
 
+// draws every triangle edge on top of the solid blocks, to see the real mesh
+// also read by main.js : the solid material is pushed back a little in depth only while this is on
+export const SHOW_WIREFRAME = true;
+
 export class ChunkRenderer
 {
     // #region privates
@@ -11,6 +15,7 @@ export class ChunkRenderer
     // "cx,cy,cz" -> THREE.Object3D[] (one InstancedMesh of plain cubes, plus one Mesh per block with a channel)
     #meshes = new Map();
     #plainCubeGeometry = new THREE.BoxGeometry(1, 1, 1);
+    #wireMaterial = new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true});
     // #endregion privates
 
     // #region construct
@@ -85,6 +90,15 @@ export class ChunkRenderer
                 mesh.setMatrixAt(i, matrix);
             }
             mesh.instanceMatrix.needsUpdate = true;
+
+            // the wireframe twin shares the geometry and the matrices
+            if(SHOW_WIREFRAME)
+            {
+                const wire = new THREE.InstancedMesh(this.#plainCubeGeometry, this.#wireMaterial, plainPositions.length);
+                wire.instanceMatrix = mesh.instanceMatrix;
+                mesh.add(wire);
+            }
+
             this.#scene.add(mesh);
             objects.push(mesh);
         }
@@ -94,6 +108,10 @@ export class ChunkRenderer
         {
             const mesh = new THREE.Mesh(generateBlockGeometry(block.mask), this.#material);
             mesh.position.set(block.x, block.y, block.z);
+            if(SHOW_WIREFRAME)
+            {
+                mesh.add(new THREE.Mesh(mesh.geometry, this.#wireMaterial));
+            }
             this.#scene.add(mesh);
             objects.push(mesh);
         }

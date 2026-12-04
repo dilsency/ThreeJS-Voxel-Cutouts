@@ -9,7 +9,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
-import {ChunkRenderer} from "./classes/voxel/chunk_renderer.js";
+import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
 
 // bare minimum
 var scene;
@@ -124,11 +124,17 @@ function init()
         //
         console.log("init world");
 
-        // one cube with a straight gutter running left to right across its front (+Z) face
-        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arms 0 and 1 are the two ends of the gutter
+        // front (+Z) and back (-Z) faces : a straight gutter from the left edge to the right edge (arms 0 and 1 on each)
+        // both exit through the +X and -X faces, so each of those faces gets two notches, one along each edge
         world = new World();
         world.setBlock(0, 0, 0, 1);
-        world.setAuthoredMask(0, 0, 0, getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true));
+        let mask = 0n;
+        for(const face of [4, 5])
+        {
+            mask = getMaskWithBit(mask, getArmBitIndex(face, 0), true);
+            mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
+        }
+        world.setAuthoredMask(0, 0, 0, mask);
     }
 
     //
@@ -139,7 +145,9 @@ function init()
 
         //
         meshCache = new MeshCache();
-        const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0});
+        // the solid surface is pushed back a little in depth, so the wireframe lines on top of it do not flicker
+        // this only changes the depth test, never the vertex data ; it is only needed while the wireframe is shown
+        const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material);
         chunkRenderer.rebuildChunk(0, 0, 0);
     }
