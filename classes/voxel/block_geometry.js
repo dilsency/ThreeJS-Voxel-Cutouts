@@ -6,7 +6,8 @@ import {getArmBitIndex, hasBit} from "./mask.js";
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
 // a pit without arms has no state in the mask, so it is requested here instead
 // skipInterior is TEMPORARY : build only the faces with the openings cut out of them, for any arm data, and no groove walls or pit, so the mesh is open
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], skipInterior: false };
+// trough is TEMPORARY : like skipInterior, but every opening also gets vertical walls and a flat floor, as deep as gutterRadius, and the notches are rectangular
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], skipInterior: false, trough: false };
 
 // the ring of 2D points describing a channel sliced across
 // x : across the groove ; y : depth, 0 at the cube's surface and negative going into the block
@@ -478,8 +479,9 @@ function addSingleArmFace(builder, face, arm, ring, radius)
 }
 // #endregion faces
 
-// TEMPORARY test version, used by the skipInterior option : the six faces with every opening cut out of them, and nothing else
-// the groove walls and the pit are not built, so the mesh is open ; it works for any arm data, including what generateBlockGeometry does not build yet
+// TEMPORARY test version, used by the skipInterior and trough options : the six faces with every opening cut out of them
+// with skipInterior nothing else is built, so the mesh is open ; with trough each opening also gets vertical walls and a flat floor (see the troughs region below)
+// it works for any arm data, including what generateBlockGeometry does not build yet
 // each face is the square minus the 2D shapes of its openings, computed with polygon-clipping, so arms, the pit and notches may overlap freely :
 //   an arm is a slot from the face's center out past its exit edge, any face with arms also has the pit's disc,
 //   and an arm's exit face gets a notch, the groove's half-circle ring along the edge it shares with the arm's face
@@ -505,7 +507,11 @@ function generateShellGeometry(mask, settings)
     // they reach past the square, which the difference cuts away, so that no edge of a shape lies exactly along the square's edge
     const margin = 0.25;
     const around = settings.segments * 2;
+    // shapesByFace holds everything cut out of a face ; openingsByFace only the slots and discs, which are the trough's outline (a notch belongs to the arm's own face)
     const shapesByFace = [[], [], [], [], [], []];
+    const openingsByFace = [[], [], [], [], [], []];
+    // the cross-section at a cube edge : the groove's half-circle, or with trough a rectangle as wide as the slot and as deep as the trough
+    const notchRing = settings.trough ? [[radius, 0], [radius, -radius], [-radius, -radius], [-radius, 0]] : ring;
     for(let face = 0; face < 6; face++)
     {
         const axis = Math.floor(face / 2);
@@ -525,18 +531,20 @@ function generateShellGeometry(mask, settings)
             const direction = [d[axisU], d[axisV]];
             const side = [-direction[1], direction[0]];
             const length = 0.5 + margin;
-            shapesByFace[face].push([
+            const slot = [
                 [side[0] * radius, side[1] * radius],
                 [direction[0] * length + side[0] * radius, direction[1] * length + side[1] * radius],
                 [direction[0] * length - side[0] * radius, direction[1] * length - side[1] * radius],
                 [-side[0] * radius, -side[1] * radius],
-            ]);
+            ];
+            shapesByFace[face].push(slot);
+            openingsByFace[face].push(slot);
 
             // the notch on the exit face : the ring along the shared edge, closed outside the square
             // a ring point is described like in addNotchedFace : w * across + n * (0.5 + depth), read in the exit face's (u, v) plane
             const exitFace = getArmTargetFace(face, arm);
             const [exitU, exitV] = [0, 1, 2].filter((candidate) => candidate !== Math.floor(exitFace / 2));
-            const notch = ring.map(([across, depth]) => [w[exitU] * across + n[exitU] * (0.5 + depth), w[exitV] * across + n[exitV] * (0.5 + depth)]);
+            const notch = notchRing.map(([across, depth]) => [w[exitU] * across + n[exitU] * (0.5 + depth), w[exitV] * across + n[exitV] * (0.5 + depth)]);
             const first = notch[0];
             const last = notch[notch.length - 1];
             notch.push([last[0] + n[exitU] * margin, last[1] + n[exitV] * margin]);
@@ -554,6 +562,7 @@ function generateShellGeometry(mask, settings)
                 disc.push([radius * directionU, radius * directionV]);
             }
             shapesByFace[face].push(disc);
+            openingsByFace[face].push(disc);
         }
     }
     // #endregion the shapes of the openings
@@ -599,6 +608,95 @@ function generateShellGeometry(mask, settings)
     }
     // #endregion the faces
 
+    // #region the troughs
+    // each face's openings, as one outline cut to the square, get a flat floor and vertical walls, down to the radius
+    // an outline edge that lies along the cube's boundary has no wall : that is where the trough opens into the next block, and the notch there has the same rectangle
+    // the outline comes from the same union as the faces, so any combination of arms works without special cases
+    if(settings.trough)
+    {
+        for(let face = 0; face < 6; face++)
+        {
+            if(openingsByFace[face].length === 0)
+            {
+                continue;
+            }
+
+            const normal = FACE_NORMALS[face];
+            const axis = Math.floor(face / 2);
+            const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
+            const getPosition = (u, v, down) =>
+            {
+                const position = [0, 0, 0];
+                position[axis] = normal[axis] * (0.5 - down);
+                position[axisU] = u;
+                position[axisV] = v;
+                return position;
+            };
+
+            const opening = polygonClipping.intersection(polygonClipping.union(...openingsByFace[face].map((shape) => [shape])), [square]);
+            for(const polygon of opening)
+            {
+                const rings = polygon.map((points) =>
+                {
+                    const first = points[0];
+                    const last = points[points.length - 1];
+                    return (first[0] === last[0] && first[1] === last[1]) ? points.slice(0, -1) : points;
+                });
+                const contour = rings[0];
+                const holes = rings.slice(1);
+
+                // the floor, facing up out of the cube
+                const floorIds = [...contour, ...holes.flat()].map(([u, v]) => builder.addVertex(getPosition(u, v, radius), normal));
+                const floorTriangles = THREE.ShapeUtils.triangulateShape(contour.map(([u, v]) => new THREE.Vector2(u, v)), holes.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
+                for(const [a, b, c] of floorTriangles)
+                {
+                    builder.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
+                }
+
+                // the walls, one quad per outline edge, facing into the opening
+                rings.forEach((points, ringIndex) =>
+                {
+                    let area = 0;
+                    for(let i = 0; i < points.length; i++)
+                    {
+                        const [pu, pv] = points[i];
+                        const [qu, qv] = points[(i + 1) % points.length];
+                        area += (pu * qv - qu * pv) / 2;
+                    }
+                    // the opening lies to the left of a counter-clockwise outer ring and of a clockwise hole ring ; the other way round it lies to the right
+                    const flip = (ringIndex === 0) !== (area > 0);
+
+                    for(let i = 0; i < points.length; i++)
+                    {
+                        const [pu, pv] = points[i];
+                        const [qu, qv] = points[(i + 1) % points.length];
+                        const length = Math.hypot(qu - pu, qv - pv);
+                        const onBoundaryU = Math.abs(Math.abs(pu) - 0.5) < 1e-9 && Math.abs(pu - qu) < 1e-9;
+                        const onBoundaryV = Math.abs(Math.abs(pv) - 0.5) < 1e-9 && Math.abs(pv - qv) < 1e-9;
+                        if(length < 1e-12 || onBoundaryU || onBoundaryV)
+                        {
+                            continue;
+                        }
+
+                        const wallNormal = [0, 0, 0];
+                        wallNormal[axisU] = (flip ? 1 : -1) * (qv - pv) / length;
+                        wallNormal[axisV] = (flip ? -1 : 1) * (qu - pu) / length;
+
+                        const ids = [
+                            builder.addVertex(getPosition(pu, pv, 0), wallNormal),
+                            builder.addVertex(getPosition(qu, qv, 0), wallNormal),
+                            builder.addVertex(getPosition(qu, qv, radius), wallNormal),
+                            builder.addVertex(getPosition(pu, pv, radius), wallNormal),
+                        ];
+                        builder.addTriangle(ids[0], ids[1], ids[2]);
+                        builder.addTriangle(ids[0], ids[2], ids[3]);
+                    }
+                });
+            }
+        }
+    }
+    // #endregion the troughs
+
     return builder.toBufferGeometry();
 }
 
@@ -608,7 +706,7 @@ function generateShellGeometry(mask, settings)
 export function generateBlockGeometry(mask, options)
 {
     const settings = {...DEFAULT_GEOMETRY_OPTIONS, ...options};
-    if(settings.skipInterior)
+    if(settings.skipInterior || settings.trough)
     {
         return generateShellGeometry(mask, settings);
     }

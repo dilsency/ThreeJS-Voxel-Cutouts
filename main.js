@@ -181,25 +181,36 @@ function init()
         // TEMPORARY : a row of shell-only blocks below, built with the skipInterior option : the faces with the openings cut out, no groove walls and no pit
         // they show arm data that the full builder does not support yet ; the inside is drawn dark through the openings
         // they are built directly and do not go through the world
-        function addShellTestBlock(arms, x)
+        // a second row below that uses the trough option instead : the same openings, with vertical walls and a flat floor, so the mesh is closed
+        function addShellTestBlock(arms, x, y, geometryOptions)
         {
             let mask = 0n;
             for(const [face, arm] of arms)
             {
                 mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
             }
-            const shellMesh = new THREE.Mesh(generateBlockGeometry(mask, {skipInterior: true}), material);
-            shellMesh.position.set(x, -2.2, 0);
-            shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x202020, side: THREE.BackSide})));
+            const shellMesh = new THREE.Mesh(generateBlockGeometry(mask, geometryOptions), material);
+            shellMesh.position.set(x, y, 0);
+            if(geometryOptions.skipInterior)
+            {
+                shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x202020, side: THREE.BackSide})));
+            }
             shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
             scene.add(shellMesh);
         }
         // from left to right : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
         // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
-        addShellTestBlock([[4, 1], [4, 2]], -4);
-        addShellTestBlock([[4, 0], [4, 1], [4, 2]], -2);
-        addShellTestBlock([[4, 0], [4, 1], [4, 2], [4, 3]], 0);
-        addShellTestBlock([[4, 0], [4, 1], [1, 1]], 2);
+        const shellTestBlocks = [
+            [[[4, 1], [4, 2]], -4],
+            [[[4, 0], [4, 1], [4, 2]], -2],
+            [[[4, 0], [4, 1], [4, 2], [4, 3]], 0],
+            [[[4, 0], [4, 1], [1, 1]], 2],
+        ];
+        for(const [arms, x] of shellTestBlocks)
+        {
+            addShellTestBlock(arms, x, -2.2, {skipInterior: true});
+            addShellTestBlock(arms, x, -4.4, {trough: true});
+        }
     }
 
     //

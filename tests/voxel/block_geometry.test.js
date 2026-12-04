@@ -421,6 +421,61 @@ describe("generateBlockGeometry with skipInterior : only the faces, with the ope
     });
 });
 
+describe("generateBlockGeometry with trough : the openings get vertical walls and a flat floor", () =>
+{
+    // the mesh is closed, and its volume is the cube minus each opening's area times the trough's depth, which is the radius
+    // the troughs must not touch each other inside the cube, so the radius stays small
+    const options = {gutterRadius: 0.1, segments: 8, trough: true};
+    const radius = options.gutterRadius;
+    const discArea = options.segments * radius * radius * Math.sin(Math.PI / options.segments);
+
+    const getMask = (arms) =>
+    {
+        let mask = 0n;
+        for(const [face, arm] of arms)
+        {
+            mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
+        }
+        return mask;
+    };
+
+    // the opening areas on the faces that carry arms ; the notches on the exit faces add no volume, they are the troughs' open ends
+    const cases = [
+        {name: "a plain cube", arms: [], opening: 0},
+        {name: "a single arm", arms: [[4, 1]], opening: radius + discArea / 2},
+        {name: "two opposite arms", arms: [[4, 0], [4, 1]], opening: 2 * radius},
+        {name: "an L : two arms at an angle", arms: [[4, 1], [4, 2]], opening: 2 * radius - radius * radius + discArea / 4},
+        {name: "a T : two opposite arms and one across them", arms: [[4, 0], [4, 1], [4, 2]], opening: 3 * radius - 2 * radius * radius},
+        {name: "a plus : all four arms", arms: [[4, 0], [4, 1], [4, 2], [4, 3]], opening: 4 * radius - 4 * radius * radius},
+        {name: "an arm on a face that the front arms exit through", arms: [[4, 0], [4, 1], [1, 1]], opening: 2 * radius + radius + discArea / 2},
+    ];
+
+    for(const {name, arms, opening} of cases)
+    {
+        it("is closed with the exact volume for " + name, () =>
+        {
+            const geometry = generateBlockGeometry(getMask(arms), options);
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+            expect(getSignedVolume(geometry)).toBeCloseTo(1 - opening * radius, 6);
+            expectUnitCubeBounds(geometry);
+            expectUnitNormals(geometry);
+        });
+    }
+
+    it("builds a lone pit on a face from pitFaces", () =>
+    {
+        const geometry = generateBlockGeometry(0n, {...options, pitFaces: [4]});
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(geometry)).toBeCloseTo(1 - discArea * radius, 6);
+    });
+});
+
 describe("generateLShapeSpikeGeometry (temporary, the crossing is approximate)", () =>
 {
     // no volume check : the corner where the two arms cross is an approximation, so there is no exact expected volume
