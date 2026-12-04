@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import {generateBlockGeometry} from "./block_geometry.js";
+import {affectedBlocks} from "./affected_neighbours.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
@@ -12,8 +13,14 @@ export class ChunkRenderer
     #world;
     #cache;
     #material;
-    // "cx,cy,cz" -> THREE.Object3D[] (one InstancedMesh of plain cubes, plus one Mesh per block with a channel)
-    #meshes = new Map();
+    // "x,y,z" -> THREE.Mesh : one mesh per block with an base mask
+    #blockMeshes = new Map();
+    // "cx,cy,cz" -> Set of "x,y,z" : the blocks of that chunk that have a mesh of their own
+    #chunkBlockKeys = new Map();
+    // "cx,cy,cz" -> THREE.InstancedMesh : all plain cubes of that chunk, drawn as one
+    #plainMeshes = new Map();
+    // "cx,cy,cz" -> Set of "x,y,z" : the blocks of that chunk that are drawn by the instanced mesh
+    #chunkPlainKeys = new Map();
     #plainCubeGeometry = new THREE.BoxGeometry(1, 1, 1);
     #wireMaterial = new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true});
     // #endregion privates
@@ -30,103 +37,169 @@ export class ChunkRenderer
 
     // #region minimal real body
     // draws every solid block of the chunk
-    // blocks without a channel are plain cubes (one instanced mesh) ; blocks with an authored mask get their own mesh from the generator
-    // it does not touch the effective mask, rotations or the mesh cache yet (plan Task 10 replaces this)
+    // blocks without a channel are plain cubes (one instanced mesh) ; blocks with an base mask get their own mesh from the generator
+    // it does not touch the combined mask, rotations or the mesh cache yet (plan Task 10 replaces this)
     rebuildChunk(cx, cy, cz)
     {
-        const key = cx + "," + cy + "," + cz;
+        const chunkKey = cx + "," + cy + "," + cz;
 
         // remove the previous meshes of this chunk
-        const previous = this.#meshes.get(key);
-        if(previous != null)
+        for(const blockKey of [...(this.#chunkBlockKeys.get(chunkKey) ?? [])])
         {
-            for(const object of previous)
-            {
-                this.#scene.remove(object);
-                // an instanced mesh shares the plain cube geometry, which stays ; a channel mesh owns its geometry
-                if(object.isInstancedMesh)
-                {
-                    object.dispose();
-                }
-                else
-                {
-                    object.geometry.dispose();
-                }
-            }
-            this.#meshes.delete(key);
+            this.#removeBlockMesh(blockKey, chunkKey);
         }
+        this.#removePlainMesh(chunkKey);
 
-        // collect the solid blocks
+        // draw every solid block
         const plainPositions = [];
-        const channelBlocks = [];
         this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
         {
-            const mask = this.#world.getAuthoredMask(x, y, z);
+            const mask = this.#world.getBaseMask(x, y, z);
             if(mask === 0n)
             {
                 plainPositions.push([x, y, z]);
             }
             else
             {
-                channelBlocks.push({x: x, y: y, z: z, mask: mask});
+                this.#addBlockMesh(x, y, z, mask, chunkKey);
             }
         });
+        this.#addPlainMesh(chunkKey, plainPositions);
+    }
 
-        // #region early return
-        if(plainPositions.length === 0 && channelBlocks.length === 0){return;}
-        // #endregion early return
+    // rebuilds the mesh of a single block, from the world's current id and base mask
+    // the block can have become air, a plain cube, or a block with channels ; the old mesh is removed and the new one drawn
+    // a plain cube has no mesh of its own, so when the block changes between plain and anything else, the chunk's one instanced mesh of plain cubes is rebuilt too
+    rebuildBlock(x, y, z)
+    {
+        const [cx, cy, cz] = this.#world.chunkCoords(x, y, z);
+        const chunkKey = cx + "," + cy + "," + cz;
+        const blockKey = x + "," + y + "," + z;
 
-        //
-        const objects = [];
+        const mask = this.#world.getBaseMask(x, y, z);
+        const isPlain = this.#world.isSolid(x, y, z) && mask === 0n;
+        const wasPlain = this.#chunkPlainKeys.get(chunkKey)?.has(blockKey) ?? false;
 
-        // plain cubes
-        if(plainPositions.length > 0)
+        // its own mesh
+        this.#removeBlockMesh(blockKey, chunkKey);
+        if(this.#world.isSolid(x, y, z) && mask !== 0n)
         {
-            const mesh = new THREE.InstancedMesh(this.#plainCubeGeometry, this.#material, plainPositions.length);
-            const matrix = new THREE.Matrix4();
-            for(let i = 0; i < plainPositions.length; i++)
-            {
-                matrix.makeTranslation(plainPositions[i][0], plainPositions[i][1], plainPositions[i][2]);
-                mesh.setMatrixAt(i, matrix);
-            }
-            mesh.instanceMatrix.needsUpdate = true;
-
-            // the wireframe twin shares the geometry and the matrices
-            if(SHOW_WIREFRAME)
-            {
-                const wire = new THREE.InstancedMesh(this.#plainCubeGeometry, this.#wireMaterial, plainPositions.length);
-                wire.instanceMatrix = mesh.instanceMatrix;
-                mesh.add(wire);
-            }
-
-            this.#scene.add(mesh);
-            objects.push(mesh);
+            this.#addBlockMesh(x, y, z, mask, chunkKey);
         }
 
-        // blocks with a channel
-        for(const block of channelBlocks)
+        // the plain cubes
+        if(isPlain !== wasPlain)
         {
-            const mesh = new THREE.Mesh(generateBlockGeometry(block.mask), this.#material);
-            mesh.position.set(block.x, block.y, block.z);
-            if(SHOW_WIREFRAME)
-            {
-                mesh.add(new THREE.Mesh(mesh.geometry, this.#wireMaterial));
-            }
-            this.#scene.add(mesh);
-            objects.push(mesh);
+            this.#rebuildPlainMesh(cx, cy, cz);
         }
+    }
 
-        this.#meshes.set(key, objects);
+    // rebuilds the block and every block its change can affect : the 6 face neighbours and the 12 edge-diagonal neighbours (see affectedBlocks)
+    // while the combined mask is not used yet, a neighbour's mesh comes out the same as before ; the call is here for when it is
+    rebuildBlockAndNeighbours(x, y, z)
+    {
+        this.rebuildBlock(x, y, z);
+        for(const [neighbourX, neighbourY, neighbourZ] of affectedBlocks(x, y, z))
+        {
+            this.rebuildBlock(neighbourX, neighbourY, neighbourZ);
+        }
+    }
+
+    // call after a block's id or base mask was changed in the world
+    onBlockChanged(x, y, z)
+    {
+        this.rebuildBlockAndNeighbours(x, y, z);
     }
     // #endregion minimal real body
 
-    // #region stubs
-    // rebuilds every chunk containing the block or any of its 18 affected neighbours
-    onBlockChanged(x, y, z)
+    // #region methods private
+    #addBlockMesh(x, y, z, mask, chunkKey)
     {
-        console.error("[voxel-cutouts] not implemented: ChunkRenderer.onBlockChanged");
+        const blockKey = x + "," + y + "," + z;
+        const mesh = new THREE.Mesh(generateBlockGeometry(mask), this.#material);
+        mesh.position.set(x, y, z);
+        if(SHOW_WIREFRAME)
+        {
+            mesh.add(new THREE.Mesh(mesh.geometry, this.#wireMaterial));
+        }
+        this.#scene.add(mesh);
+        this.#blockMeshes.set(blockKey, mesh);
+        if(!this.#chunkBlockKeys.has(chunkKey))
+        {
+            this.#chunkBlockKeys.set(chunkKey, new Set());
+        }
+        this.#chunkBlockKeys.get(chunkKey).add(blockKey);
     }
 
+    // does nothing when the block has no mesh of its own
+    #removeBlockMesh(blockKey, chunkKey)
+    {
+        const mesh = this.#blockMeshes.get(blockKey);
+        if(mesh == null){return;}
+        this.#scene.remove(mesh);
+        // a channel mesh owns its geometry ; its wireframe child shares it
+        mesh.geometry.dispose();
+        this.#blockMeshes.delete(blockKey);
+        this.#chunkBlockKeys.get(chunkKey)?.delete(blockKey);
+    }
+
+    // draws the chunk's plain cubes as one instanced mesh ; none when there are no plain cubes
+    #addPlainMesh(chunkKey, plainPositions)
+    {
+        if(plainPositions.length === 0){return;}
+
+        const mesh = new THREE.InstancedMesh(this.#plainCubeGeometry, this.#material, plainPositions.length);
+        const matrix = new THREE.Matrix4();
+        for(let i = 0; i < plainPositions.length; i++)
+        {
+            matrix.makeTranslation(plainPositions[i][0], plainPositions[i][1], plainPositions[i][2]);
+            mesh.setMatrixAt(i, matrix);
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+
+        // the wireframe twin shares the geometry and the matrices
+        if(SHOW_WIREFRAME)
+        {
+            const wire = new THREE.InstancedMesh(this.#plainCubeGeometry, this.#wireMaterial, plainPositions.length);
+            wire.instanceMatrix = mesh.instanceMatrix;
+            mesh.add(wire);
+        }
+
+        this.#scene.add(mesh);
+        this.#plainMeshes.set(chunkKey, mesh);
+        this.#chunkPlainKeys.set(chunkKey, new Set(plainPositions.map(([x, y, z]) => x + "," + y + "," + z)));
+    }
+
+    // an instanced mesh shares the plain cube geometry, which stays
+    #removePlainMesh(chunkKey)
+    {
+        const mesh = this.#plainMeshes.get(chunkKey);
+        if(mesh == null){return;}
+        this.#scene.remove(mesh);
+        mesh.dispose();
+        this.#plainMeshes.delete(chunkKey);
+        this.#chunkPlainKeys.delete(chunkKey);
+    }
+
+    // rebuilds only the chunk's plain cubes, leaving the blocks with their own meshes alone
+    #rebuildPlainMesh(cx, cy, cz)
+    {
+        const chunkKey = cx + "," + cy + "," + cz;
+        this.#removePlainMesh(chunkKey);
+
+        const plainPositions = [];
+        this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
+        {
+            if(this.#world.getBaseMask(x, y, z) === 0n)
+            {
+                plainPositions.push([x, y, z]);
+            }
+        });
+        this.#addPlainMesh(chunkKey, plainPositions);
+    }
+    // #endregion methods private
+
+    // #region stubs
     dispose()
     {
         console.error("[voxel-cutouts] not implemented: ChunkRenderer.dispose");

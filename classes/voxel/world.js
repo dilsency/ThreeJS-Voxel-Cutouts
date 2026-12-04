@@ -6,7 +6,7 @@ export class World
     // #region privates
     // "cx,cy,cz" -> Uint16Array(16 * 16 * 16)
     #chunks = new Map();
-    // "cx,cy,cz" -> Map(local index -> authored mask as a bigint) ; sparse, only blocks that have channels
+    // "cx,cy,cz" -> Map(local index -> base mask as a bigint) ; sparse, only blocks that have channels
     #masks = new Map();
     // #endregion privates
 
@@ -38,7 +38,7 @@ export class World
         }
         chunk[this.#localIndex(x, y, z)] = id;
 
-        // replacing a block with air clears its authored mask
+        // replacing a block with air clears its base mask
         if(id === 0)
         {
             this.#masks.get(key)?.delete(this.#localIndex(x, y, z));
@@ -65,14 +65,14 @@ export class World
     }
 
     // 0n when none
-    getAuthoredMask(x, y, z)
+    getBaseMask(x, y, z)
     {
         const [cx, cy, cz] = this.chunkCoords(x, y, z);
         return this.#masks.get(cx + "," + cy + "," + cz)?.get(this.#localIndex(x, y, z)) ?? 0n;
     }
 
     // returns false and does nothing when the block is air
-    setAuthoredMask(x, y, z, mask)
+    setBaseMask(x, y, z, mask)
     {
         // #region early return
         if(!this.isSolid(x, y, z)){return false;}

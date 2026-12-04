@@ -135,17 +135,17 @@ function init()
             mask = getMaskWithBit(mask, getArmBitIndex(face, 0), true);
             mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
         }
-        world.setAuthoredMask(0, 0, 0, mask);
+        world.setBaseMask(0, 0, 0, mask);
 
         // a second block, to the left : a single arm on its front (+Z) face, arm 1 (-X), from the left edge to the center
         // the arm ends in half of the center pit, and exits through the -X face, which gets one notch
         world.setBlock(-2, 0, 0, 1);
-        world.setAuthoredMask(-2, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
+        world.setBaseMask(-2, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
 
         // a third block, further left : the front and back pairs of the first block, plus a single arm on its top (+Y) face going left
         // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arm 1 is -X, so the arm also exits through the -X face, which is already notched by the pairs
         world.setBlock(-4, 0, 0, 1);
-        world.setAuthoredMask(-4, 0, 0, getMaskWithBit(mask, getArmBitIndex(2, 1), true));
+        world.setBaseMask(-4, 0, 0, getMaskWithBit(mask, getArmBitIndex(2, 1), true));
 
         // a row below : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
         // the swept builder does not build these, so their geometry falls back to the trough (exact openings, vertical walls, flat floor)
@@ -167,7 +167,7 @@ function init()
                 shapeMask = getMaskWithBit(shapeMask, getArmBitIndex(face, arm), true);
             }
             world.setBlock(x, -2, 0, 1);
-            world.setAuthoredMask(x, -2, 0, shapeMask);
+            world.setBaseMask(x, -2, 0, shapeMask);
         }
     }
 

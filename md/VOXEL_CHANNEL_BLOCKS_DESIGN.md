@@ -68,15 +68,15 @@ A block carries two kinds of channel, both the same primitive: a **circle of fix
 - A gutter and a tube can share a face: a gutter ending at the face centre is where a tube opens into it (the
   user's second example: gutter from the left edge to the centre, then a tube into the core).
 
-**Authored mask:** 6 tube bits + 6 faces x 4 arm bits = **30 bits** per block, never changed by neighbours.
+**Base mask:** 6 tube bits + 6 faces x 4 arm bits = **30 bits** per block, never changed by neighbours.
 Stored sparsely (most blocks have none).
 
 ## 5. Neighbour-dependent behaviour (decided)
 
-Rendering and flow use an **effective mask** derived from the authored mask and the surroundings.
+Rendering and flow use a **combined mask**: the block's own base mask, combined with bits derived from the surrounding blocks.
 
 - **Covered face (user's Case C):** if the neighbour in a face's direction is solid, that face's gutter arms are
-  ignored for rendering and flow. They stay in the authored data, so removing the covering block brings them
+  ignored for rendering and flow. They stay in the base data, so removing the covering block brings them
   back. (Assumes every block is a full cube.)
 - **Flush neighbours (Case A):** two blocks with flush faces whose gutter arms end at the shared edge
   midpoint connect seamlessly.
@@ -92,13 +92,13 @@ Rendering and flow use an **effective mask** derived from the authored mask and 
 
 ## 6. Geometry (call, except where noted)
 
-Generate block meshes lazily from the effective mask and cache them. Never hand-author.
+Generate block meshes lazily from the combined mask and cache them. Never hand-author.
 
 - **Method (changed after discussion):** a procedural builder that sweeps a cross-section ring along each arm
   and tube, joins arms with sphere patches, and triangulates the remaining flat faces around the groove outlines.
   All of it uses one shared function, `generateChannelCrossSection(radius, segments)`, which returns the ring of points
   describing the channel sliced across (a half-circle for a gutter, a full circle for a tube). Results are cached
-  per effective mask canonicalised under the 24 cube rotations. Plain cubes stay plain cubes. Instance or merge
+  per combined mask canonicalised under the 24 cube rotations. Plain cubes stay plain cubes. Instance or merge
   per chunk. Boolean CSG is not the foundation (see section 10); at most it is a reference to compare against.
 - **Update 2026-12-04, gutters as cutouts plus troughs (decided by the user, replaces the swept rings for gutters):**
   the swept builder could do a single arm or a straight pair of opposite arms per face, but an L, a T or a plus
@@ -122,7 +122,7 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
     an open debug view (cutouts only), `"swept"` is the old round builder, kept but not expected to be used in the
     future. Swept falls back to the trough for masks it cannot build.
   - **Not built yet:** tubes and their openings, the edge-carve (concave corner) pieces, rounded convex-corner pieces,
-    and the neighbour-dependent effective mask in the renderer. The cross-section tessellation rule in "Seam hygiene"
+    and the neighbour-dependent combined mask in the renderer. The cross-section tessellation rule in "Seam hygiene"
     now means the trough profile points, which must match at every port. A real round interior may come back as a close-up
     level of detail tier that shares the trough's cross-section at the port, or never.
   - **Level of detail idea, discussed:** far = flat shapes with no depth, mid = the trough, close = real round geometry.
@@ -134,12 +134,12 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
 - **Concave carve (decided that it is carved through; method is a call):** the corner block G, diagonally across
   the edge from the air cell, carves **one octant of the same sphere** centred at the crease point. Its
   cross-sections equal both channel profiles exactly, so the join is seamless, and it adds nothing inside the
-  floor and wall blocks (it already lies within their grooves). G has no gutters itself; its effective mask gets
+  floor and wall blocks (it already lies within their grooves). G has no gutters itself; its combined mask gets
   a derived "carve this edge" bit when the floor neighbour and wall neighbour both have arms to that edge and the
   diagonal cell is air.
 - **Seam hygiene:** identical tessellation (segment count and vertex positions) from the same
   `generateChannelCrossSection` at every port, in every block, and analytic cylinder normals so shading does not break at block boundaries.
-- **Effective mask size:** 6 tube + 24 arm + 12 edge-carve bits = **42 bits**, so a 64-bit or two-integer cache
+- **Combined mask size:** 6 tube + 24 arm + 12 edge-carve bits = **42 bits**, so a 64-bit or two-integer cache
   key.
 - **Updates:** placing, removing or editing a block recomputes the 6 face neighbours and 12 edge-diagonal
   neighbours (18 blocks).
@@ -152,11 +152,11 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
 ## 7. Storage (call)
 
 Chunks (16 cubed or 32 cubed) of typed arrays of block ids, a palette per chunk, run-length encoding for saves,
-chunk meshing in a web worker. Channel masks in a sparse map from block index to 30-bit authored mask.
+chunk meshing in a web worker. Channel masks in a sparse map from block index to 30-bit base mask.
 
 ## 8. Gameplay logic (call)
 
-Derive a **graph** from the effective masks: nodes for block cores, face-centre ports and edge-midpoint ports;
+Derive a **graph** from the combined masks: nodes for block cores, face-centre ports and edge-midpoint ports;
 edges for tube arms and gutter arms and for the links in section 5. Resource transport and player traversal run
 on this graph, never on rendered geometry. Because resources can go uphill, flow is a rule-driven transport
 network (pumps, pressure, demand, whatever the game decides), not height-based physics.
@@ -192,7 +192,7 @@ network (pumps, pressure, demand, whatever the game decides), not height-based p
 applies and broadcasts them. This is easier than every player keeping their own copy because there is no
 conflict resolution, and it matches the host/client roles in the project's existing PeerJS notes.
 
-- Sync only authored data: block ids and 30-bit channel masks. Each client derives effective masks, the graph and
+- Sync only base data: block ids and 30-bit channel masks. Each client derives combined masks, the graph and
   meshes locally and deterministically.
 - Resource state and traversal positions are simulated on the host and sent as snapshots (details left to the
   builder).
@@ -203,7 +203,7 @@ conflict resolution, and it matches the host/client roles in the project's exist
 
 Blocks come in many types: dirt, gravel, stone, grass-top-with-dirt-bottom and more. **Call:** block type is a
 per-instance or per-vertex attribute that selects a texture-atlas tile per face direction. Cached channel meshes
-are keyed by the effective mask only. Cut surfaces use a per-type channel tile or tint, with texture coordinates
+are keyed by the combined mask only. Cut surfaces use a per-type channel tile or tint, with texture coordinates
 computed from world position so they match across seams.
 
 ## 8e. Level of detail (direction decided by the user)
@@ -263,7 +263,7 @@ that fakes depth (no real depth, so rejected for close range), and a depth-map f
   `generateChannelCrossSection` function, so adjacent blocks get identical vertices at shared ports. Boolean CSG is not
   used as a foundation because it does not guarantee matching vertices. First-seen masks are generated in a worker, with a placeholder cube
   shown for a frame or two.
-- **Materials (call):** see section 8d. The cache key stays the 42-bit effective mask. If per-block-type meshes are
+- **Materials (call):** see section 8d. The cache key stays the 42-bit combined mask. If per-block-type meshes are
   ever needed, the block type joins the key.
 - **Collision (call):** if the player ever moves physically through channels, build a separate analytic collider
   from the same mask; never raycast rendered geometry.

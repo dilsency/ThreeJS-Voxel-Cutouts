@@ -1,5 +1,5 @@
 // returns {x, y, z, key, rotation}[] ; air omitted
-// a block with effective mask 0n has key 0n, rotation 0
+// a block with combined mask 0n has key 0n, rotation 0
 export function planChunkInstances(world, cx, cy, cz)
 {
     console.error("[voxel-cutouts] not implemented: planChunkInstances");

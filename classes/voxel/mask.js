@@ -1,10 +1,10 @@
-// effective mask is a bigint of 42 bits
+// combined mask is a bigint of 42 bits
 // bits 0-5 : tube per face
 // bits 6-29 : arm = 6 + face * 4 + arm
 // bits 30-41 : edge carve = 30 + edgeIndex
-// the authored mask is bits 0-29 only
+// the base mask is bits 0-29 only
 
-export const AUTHORED_BITS = 30;
+export const BASE_BITS = 30;
 
 export function getTubeBitIndex(face)
 {
