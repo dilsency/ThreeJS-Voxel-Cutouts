@@ -190,6 +190,10 @@ function init()
         chunkRenderer.rebuildChunk(-1, -1, 0);
         chunkRenderer.rebuildChunk(0, -1, 0);
 
+        // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
+        // for example : voxel.world.setBaseMask(-2, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(-2, 0, 0);
+        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit};
+
         // TEMPORARY : a cube with only a center pit on its front (+Z) face, next to the cube with arms
         // a pit without arms has no state in the mask, so it is built directly and does not go through the world
         const pitMesh = new THREE.Mesh(generateBlockGeometry(0n, {pitFaces: [4]}), material);
