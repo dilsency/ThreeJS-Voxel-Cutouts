@@ -92,7 +92,7 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
 
 - **Method (changed after discussion):** a procedural builder that sweeps a cross-section ring along each arm
   and tube, joins arms with sphere patches, and triangulates the remaining flat faces around the groove outlines.
-  All of it uses one shared function, `channelCrossSection(radius, segments)`, which returns the ring of points
+  All of it uses one shared function, `generateChannelCrossSection(radius, segments)`, which returns the ring of points
   describing the channel sliced across (a half-circle for a gutter, a full circle for a tube). Results are cached
   per effective mask canonicalised under the 24 cube rotations. Plain cubes stay plain cubes. Instance or merge
   per chunk. Boolean CSG is not the foundation (see section 10); at most it is a reference to compare against.
@@ -107,7 +107,7 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
   a derived "carve this edge" bit when the floor neighbour and wall neighbour both have arms to that edge and the
   diagonal cell is air.
 - **Seam hygiene:** identical tessellation (segment count and vertex positions) from the same
-  `channelCrossSection` at every port, in every block, and analytic cylinder normals so shading does not break at block boundaries.
+  `generateChannelCrossSection` at every port, in every block, and analytic cylinder normals so shading does not break at block boundaries.
 - **Effective mask size:** 6 tube + 24 arm + 12 edge-carve bits = **42 bits**, so a 64-bit or two-integer cache
   key.
 - **Updates:** placing, removing or editing a block recomputes the 6 face neighbours and 12 edge-diagonal
@@ -195,7 +195,7 @@ multiplayer. Stay in Three.js unless a physics engine, editor, or non-web target
 
 1. **Generated real geometry, built procedurally by swept rings, cached by mask (chosen).** Real silhouettes and
    shadows, simple shaders, one generator to write. Seams match by construction because every block uses the same
-   `channelCrossSection`. Chosen over boolean CSG (mesh booleans do not guarantee matching seam vertices, can
+   `generateChannelCrossSection`. Chosen over boolean CSG (mesh booleans do not guarantee matching seam vertices, can
    leave sliver triangles where cuts lie exactly on face planes, need extra dependencies, and need normal repair)
    and over a displaced-grid variant (approximates the groove rim and needs edge skirts). The first fixed example
    is built with this generator, so nothing has to be replaced later.
@@ -223,7 +223,7 @@ multiplayer. Stay in Three.js unless a physics engine, editor, or non-web target
 - **Pumps, valves and sources (call):** these are separate block types or entities, not extra bits in the
   channel mask. The mask only describes channel shape.
 - **Generator (decided):** the mesh generator is written procedurally with the single shared
-  `channelCrossSection` function, so adjacent blocks get identical vertices at shared ports. Boolean CSG is not
+  `generateChannelCrossSection` function, so adjacent blocks get identical vertices at shared ports. Boolean CSG is not
   used as a foundation because it does not guarantee matching vertices. First-seen masks are generated in a worker, with a placeholder cube
   shown for a frame or two.
 - **Materials (call):** see section 8d. The cache key stays the 42-bit effective mask. If per-block-type meshes are

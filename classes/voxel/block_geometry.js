@@ -6,27 +6,27 @@ export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.25, tubeRadius: 0.25, 
 // x : across the groove ; y : depth, 0 at the cube's surface and negative going into the block
 // 'gutter' : a half-circle of segments + 1 points, from the +x rim to the -x rim, both rims exactly on the surface line
 // 'tube' : a full circle around the origin of segments points, closed (the first point is not repeated at the end)
-export function channelCrossSection(radius, segments, kind)
+export function generateChannelCrossSection(radius, segments, kind)
 {
     // #region early return
     if(!(radius > 0) || !Number.isInteger(segments))
     {
-        console.error("[voxel-channels] channelCrossSection: radius must be above 0 and segments must be a whole number");
+        console.error("[voxel-channels] generateChannelCrossSection: radius must be above 0 and segments must be a whole number");
         return [];
     }
     if(kind === "gutter" && segments < 2)
     {
-        console.error("[voxel-channels] channelCrossSection: a gutter needs at least 2 segments");
+        console.error("[voxel-channels] generateChannelCrossSection: a gutter needs at least 2 segments");
         return [];
     }
     if(kind === "tube" && segments < 3)
     {
-        console.error("[voxel-channels] channelCrossSection: a tube needs at least 3 segments");
+        console.error("[voxel-channels] generateChannelCrossSection: a tube needs at least 3 segments");
         return [];
     }
     if(kind !== "gutter" && kind !== "tube")
     {
-        console.error("[voxel-channels] channelCrossSection: kind must be 'gutter' or 'tube'");
+        console.error("[voxel-channels] generateChannelCrossSection: kind must be 'gutter' or 'tube'");
         return [];
     }
     // #endregion early return
@@ -60,7 +60,7 @@ export function channelCrossSection(radius, segments, kind)
     return points;
 
     // the stub lines below are now unreachable
-    console.error("[voxel-channels] not implemented: channelCrossSection");
+    console.error("[voxel-channels] not implemented: generateChannelCrossSection");
     return [];
 }
 

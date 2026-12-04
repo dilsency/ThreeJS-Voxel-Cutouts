@@ -40,7 +40,7 @@
 
 ## First visible example (a fixed slice of Task 8, buildable early)
 
-Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries an **L-shaped gutter**: an arm from the face centre to the left edge midpoint and an arm from the centre to the top edge midpoint, joined by a sphere patch at the centre. It is built with the real generator (`channelCrossSection`, arm sweep, elbow patch, face triangulation) from a hardcoded authored mask (`getArmBitIndex(face, left) | getArmBitIndex(face, top)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: other faces, tubes, rotations and canonical key, cache, neighbour rules.
+Before the full task order, a throwaway-free first slice: one unit cube in a Vite + three scene, camera at an angle (slightly above and to one side) so one side face is turned toward it and visible by default. That face carries an **L-shaped gutter**: an arm from the face centre to the left edge midpoint and an arm from the centre to the top edge midpoint, joined by a sphere patch at the centre. It is built with the real generator (`generateChannelCrossSection`, arm sweep, elbow patch, face triangulation) from a hardcoded authored mask (`getArmBitIndex(face, left) | getArmBitIndex(face, top)`), so nothing is replaced later. Gutter radius 0.25, segments 16. Deferred to later tasks: other faces, tubes, rotations and canonical key, cache, neighbour rules.
 
 ---
 
@@ -199,7 +199,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
 **Interfaces:**
 - Consumes: `mask.js`, `cube_topology.js`.
 - Produces: `DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.25, tubeRadius: 0.25, segments: 16 }`; `generateBlockGeometry(mask: bigint, options?: Partial<typeof DEFAULT_GEOMETRY_OPTIONS>): THREE.BufferGeometry` (position, normal, index; unit cube spanning [-0.5,0.5]).
-- Also produces: `channelCrossSection(radius: number, segments: number, kind: 'gutter'|'tube'): Array<[number, number]>`, the ring of 2D points describing a channel sliced across (half-circle for a gutter, full circle for a tube). Every arm, tube and carve piece takes its ring from this one function.
+- Also produces: `generateChannelCrossSection(radius: number, segments: number, kind: 'gutter'|'tube'): Array<[number, number]>`, the ring of 2D points describing a channel sliced across (half-circle for a gutter, full circle for a tube). Every arm, tube and carve piece takes its ring from this one function.
 - Shape rules: each tube bit sweeps the tube ring from the face centre to the core; each arm bit sweeps the gutter ring (axis in the face plane) from the face centre to the edge midpoint, so only the notch lies inside the cube; arms on one face meet at the face centre in a sphere patch of `gutterRadius`; each carve bit adds one sphere octant of `gutterRadius` at the edge midpoint; the flat face regions are triangulated around the groove outlines. Boolean CSG is not used.
 
 - [ ] **Step 1: Write the failing tests**
@@ -208,7 +208,7 @@ Before the full task order, a throwaway-free first slice: one unit cube in a Vit
   - A carve-bit-only mask gives more than 12 triangles.
   - **Seam test:** block A with face +Y arm toward +X (`getArmBitIndex(2,0)`) and block B with face +Y arm toward -X (`getArmBitIndex(2,1)`). The set of `(y,z)` pairs of A's vertices at `x = 0.5`, rounded to 1e-4, equals the set of `(y,z)` pairs of B's vertices at `x = -0.5`.
 - [ ] **Step 2: Run the tests; expect FAIL**
-- [ ] **Step 3: Implement `channelCrossSection` and `generateBlockGeometry` procedurally** (swept rings, sphere patches, face triangulation; spec section 6). Additional tests: the mesh for an L-shaped mask (see "First visible example") is closed (every edge shared by exactly two triangles) with outward-facing normals, and the arm rings meet the elbow patch with coincident vertices.
+- [ ] **Step 3: Implement `generateChannelCrossSection` and `generateBlockGeometry` procedurally** (swept rings, sphere patches, face triangulation; spec section 6). Additional tests: the mesh for an L-shaped mask (see "First visible example") is closed (every edge shared by exactly two triangles) with outward-facing normals, and the arm rings meet the elbow patch with coincident vertices.
 - [ ] **Step 4: Run the tests; expect PASS**
 - [ ] **Step 5: Commit** (`feat: block geometry generator`)
 
