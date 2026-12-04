@@ -19,14 +19,14 @@ export class EntityComponentSingletonContextVoxelWorld
     // #region methods public
     methodGetWorld()
     {
-        console.error("[voxel-channels] not implemented: EntityComponentSingletonContextVoxelWorld.methodGetWorld");
+        console.error("[voxel-cutouts] not implemented: EntityComponentSingletonContextVoxelWorld.methodGetWorld");
         return null;
     }
 
     // broadcasts "world.blockChanged" once the ECS messaging exists here
     methodSetBlock(x, y, z, id)
     {
-        console.error("[voxel-channels] not implemented: EntityComponentSingletonContextVoxelWorld.methodSetBlock");
+        console.error("[voxel-cutouts] not implemented: EntityComponentSingletonContextVoxelWorld.methodSetBlock");
     }
     // #endregion methods public
 }

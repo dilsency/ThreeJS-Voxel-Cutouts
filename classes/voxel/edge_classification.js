@@ -2,6 +2,6 @@
 // returns 'empty' | 'solid' | 'flush' | 'convex' | 'concave' | 'saddle'
 export function classifyEdgeCells(cells)
 {
-    console.error("[voxel-channels] not implemented: classifyEdgeCells");
+    console.error("[voxel-cutouts] not implemented: classifyEdgeCells");
     return "empty";
 }

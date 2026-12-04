@@ -18,7 +18,7 @@ export class EntityComponentSingletonContextBlockMeshCache
     // #region methods public
     methodGetMeshCache()
     {
-        console.error("[voxel-channels] not implemented: EntityComponentSingletonContextBlockMeshCache.methodGetMeshCache");
+        console.error("[voxel-cutouts] not implemented: EntityComponentSingletonContextBlockMeshCache.methodGetMeshCache");
         return null;
     }
     // #endregion methods public

@@ -84,22 +84,22 @@ function init()
     // #region ECS (empty for now)
     function initECS()
     {
-        console.error("[voxel-channels] not implemented: initECS");
+        console.error("[voxel-cutouts] not implemented: initECS");
     }
 
     function initSingletonContextEngine()
     {
-        console.error("[voxel-channels] not implemented: initSingletonContextEngine");
+        console.error("[voxel-cutouts] not implemented: initSingletonContextEngine");
     }
 
     function initContextComponents()
     {
-        console.error("[voxel-channels] not implemented: initContextComponents");
+        console.error("[voxel-cutouts] not implemented: initContextComponents");
     }
 
     function initEntityComponents()
     {
-        console.error("[voxel-channels] not implemented: initEntityComponents");
+        console.error("[voxel-cutouts] not implemented: initEntityComponents");
     }
     // #endregion ECS (empty for now)
 

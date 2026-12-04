@@ -18,7 +18,7 @@ export class EntityComponentSingletonContextChannelGraph
     // #region methods public
     methodGetGraph()
     {
-        console.error("[voxel-channels] not implemented: EntityComponentSingletonContextChannelGraph.methodGetGraph");
+        console.error("[voxel-cutouts] not implemented: EntityComponentSingletonContextChannelGraph.methodGetGraph");
         return null;
     }
     // #endregion methods public

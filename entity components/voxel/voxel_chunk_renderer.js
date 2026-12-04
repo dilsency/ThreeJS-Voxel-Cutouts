@@ -19,7 +19,7 @@ export class EntityComponentVoxelChunkRenderer
     // reacts to "world.blockChanged"
     methodOnBlockChanged(x, y, z)
     {
-        console.error("[voxel-channels] not implemented: EntityComponentVoxelChunkRenderer.methodOnBlockChanged");
+        console.error("[voxel-cutouts] not implemented: EntityComponentVoxelChunkRenderer.methodOnBlockChanged");
     }
     // #endregion methods public
 }

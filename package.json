@@ -1,5 +1,5 @@
 {
-  "name": "threejs-voxel-channels",
+  "name": "threejs-voxel-cutouts",
   "private": true,
   "type": "module",
   "scripts": {

@@ -124,12 +124,12 @@ export class ChunkRenderer
     // rebuilds every chunk containing the block or any of its 18 affected neighbours
     onBlockChanged(x, y, z)
     {
-        console.error("[voxel-channels] not implemented: ChunkRenderer.onBlockChanged");
+        console.error("[voxel-cutouts] not implemented: ChunkRenderer.onBlockChanged");
     }
 
     dispose()
     {
-        console.error("[voxel-channels] not implemented: ChunkRenderer.dispose");
+        console.error("[voxel-cutouts] not implemented: ChunkRenderer.dispose");
     }
     // #endregion stubs
 }

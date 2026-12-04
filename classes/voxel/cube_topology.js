@@ -9,7 +9,7 @@ export const EDGES = [];
 
 export function getOppositeFace(face)
 {
-    console.error("[voxel-channels] not implemented: getOppositeFace");
+    console.error("[voxel-cutouts] not implemented: getOppositeFace");
     return 0;
 }
 
@@ -22,7 +22,7 @@ export function getArmDirection(face, arm)
     return direction;
 
     // the stub lines below are now unreachable
-    console.error("[voxel-channels] not implemented: getArmDirection");
+    console.error("[voxel-cutouts] not implemented: getArmDirection");
     return [0, 0, 0];
 }
 
@@ -33,19 +33,19 @@ export function getArmTargetFace(face, arm)
     return axis * 2 + (direction[axis] > 0 ? 0 : 1);
 
     // the stub lines below are now unreachable
-    console.error("[voxel-channels] not implemented: getArmTargetFace");
+    console.error("[voxel-cutouts] not implemented: getArmTargetFace");
     return 0;
 }
 
 export function getArmIndexFor(face, targetFace)
 {
-    console.error("[voxel-channels] not implemented: getArmIndexFor");
+    console.error("[voxel-cutouts] not implemented: getArmIndexFor");
     return 0;
 }
 
 // order-insensitive
 export function getEdgeIndex(faceA, faceB)
 {
-    console.error("[voxel-channels] not implemented: getEdgeIndex");
+    console.error("[voxel-cutouts] not implemented: getEdgeIndex");
     return 0;
 }

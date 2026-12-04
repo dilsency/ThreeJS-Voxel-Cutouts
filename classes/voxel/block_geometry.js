@@ -21,22 +21,22 @@ export function generateChannelCrossSection(radius, segments, kind)
     // #region early return
     if(!(radius > 0) || !Number.isInteger(segments))
     {
-        console.error("[voxel-channels] generateChannelCrossSection: radius must be above 0 and segments must be a whole number");
+        console.error("[voxel-cutouts] generateChannelCrossSection: radius must be above 0 and segments must be a whole number");
         return [];
     }
     if(kind === "gutter" && segments < 2)
     {
-        console.error("[voxel-channels] generateChannelCrossSection: a gutter needs at least 2 segments");
+        console.error("[voxel-cutouts] generateChannelCrossSection: a gutter needs at least 2 segments");
         return [];
     }
     if(kind === "tube" && segments < 3)
     {
-        console.error("[voxel-channels] generateChannelCrossSection: a tube needs at least 3 segments");
+        console.error("[voxel-cutouts] generateChannelCrossSection: a tube needs at least 3 segments");
         return [];
     }
     if(kind !== "gutter" && kind !== "tube")
     {
-        console.error("[voxel-channels] generateChannelCrossSection: kind must be 'gutter' or 'tube'");
+        console.error("[voxel-cutouts] generateChannelCrossSection: kind must be 'gutter' or 'tube'");
         return [];
     }
     // #endregion early return
@@ -70,7 +70,7 @@ export function generateChannelCrossSection(radius, segments, kind)
     return points;
 
     // the stub lines below are now unreachable
-    console.error("[voxel-channels] not implemented: generateChannelCrossSection");
+    console.error("[voxel-cutouts] not implemented: generateChannelCrossSection");
     return [];
 }
 
@@ -298,14 +298,14 @@ function addDome(builder, face, ring, radius, startAngle, endAngle)
     // the dome needs the ring's lowest point at x = 0, which only exists when the segment count is even
     if(ring.length % 2 === 0)
     {
-        console.error("[voxel-channels] addDome: a dome needs a ring with an even segment count");
+        console.error("[voxel-cutouts] addDome: a dome needs a ring with an even segment count");
         return false;
     }
     const around = (ring.length - 1) * 2;
     const steps = Math.round(around * (endAngle - startAngle) / (2 * Math.PI));
     if(!(endAngle > startAngle) || steps < 1 || steps > around || Math.abs(around * (endAngle - startAngle) / (2 * Math.PI) - steps) > 1e-6)
     {
-        console.error("[voxel-channels] addDome: the angle range must be above 0, at most a full turn, and a whole number of steps");
+        console.error("[voxel-cutouts] addDome: the angle range must be above 0, at most a full turn, and a whole number of steps");
         return false;
     }
     // #endregion early return
@@ -875,7 +875,7 @@ export function generateBlockGeometry(mask, options)
     // for now : pits are only built on a cube without arms
     if(settings.pitFaces.length > 0)
     {
-        console.error("[voxel-channels] generateBlockGeometry: pitFaces is only used on a cube without arms for now, it is ignored");
+        console.error("[voxel-cutouts] generateBlockGeometry: pitFaces is only used on a cube without arms for now, it is ignored");
     }
     // #endregion plain cube, or a cube with center pits
 
@@ -908,7 +908,7 @@ export function generateBlockGeometry(mask, options)
     return builder.toBufferGeometry();
 
     // the stub lines below are now unreachable
-    console.error("[voxel-channels] not implemented: generateBlockGeometry");
+    console.error("[voxel-cutouts] not implemented: generateBlockGeometry");
     return new THREE.BufferGeometry();
 }
 
@@ -926,7 +926,7 @@ export function generateLShapeSpikeGeometry(options)
     // the grid below needs the ring's lowest point at x = 0, which only exists when the segment count is even
     if(ring.length % 2 === 0)
     {
-        console.error("[voxel-channels] generateLShapeSpikeGeometry: needs an even segment count, a plain cube is returned");
+        console.error("[voxel-cutouts] generateLShapeSpikeGeometry: needs an even segment count, a plain cube is returned");
         for(let face = 0; face < 6; face++)
         {
             addPlainFace(builder, face);
