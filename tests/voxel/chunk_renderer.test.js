@@ -128,8 +128,8 @@ describe("ChunkRenderer.rebuildBlockAndNeighbours", () =>
 {
     it("rebuilds the block and its 18 neighbours, and no block further away", () =>
     {
-        const {scene, world, renderer} = createSetup();
-        // a 5 by 5 by 5 block of masked blocks, around (2, 2, 2)
+        const {world, renderer} = createSetup();
+        // a 5 by 5 by 5 block of solid blocks, around (2, 2, 2)
         for(let x = 0; x < 5; x++)
         {
             for(let y = 0; y < 5; y++)
@@ -137,31 +137,32 @@ describe("ChunkRenderer.rebuildBlockAndNeighbours", () =>
                 for(let z = 0; z < 5; z++)
                 {
                     world.setBlock(x, y, z, 1);
-                    world.setBaseMask(x, y, z, armMask(4, 1));
                 }
             }
         }
         renderer.rebuildChunk(0, 0, 0);
-        const getMeshes = () => new Map(getDrawn(scene).own.map((mesh) => [mesh.position.toArray().join(","), mesh]));
-        const before = getMeshes();
-        expect(before.size).toBe(125);
 
+        // record which blocks are rebuilt
+        const calls = [];
+        const original = renderer.rebuildBlock.bind(renderer);
+        renderer.rebuildBlock = (x, y, z) => { calls.push([x, y, z].join(",")); original(x, y, z); };
         renderer.rebuildBlockAndNeighbours(2, 2, 2);
-        const after = getMeshes();
-        expect(after.size).toBe(125);
 
-        let rebuilt = 0;
-        for(const [key, mesh] of after)
+        // the block itself and 18 neighbours : offsets with one or two non-zero components, no corners
+        const expected = [];
+        for(let dx = -1; dx <= 1; dx++)
         {
-            const [x, y, z] = key.split(",").map(Number);
-            const offsets = [x - 2, y - 2, z - 2];
-            const nonZero = offsets.filter((offset) => offset !== 0).length;
-            const near = offsets.every((offset) => Math.abs(offset) <= 1) && nonZero <= 2;
-            expect(mesh !== before.get(key)).toBe(near);
-            if(near){rebuilt++;}
+            for(let dy = -1; dy <= 1; dy++)
+            {
+                for(let dz = -1; dz <= 1; dz++)
+                {
+                    const nonZero = [dx, dy, dz].filter((offset) => offset !== 0).length;
+                    if(nonZero <= 2){expected.push([2 + dx, 2 + dy, 2 + dz].join(","));}
+                }
+            }
         }
-        // the block itself and 18 neighbours
-        expect(rebuilt).toBe(19);
+        expect(calls.length).toBe(19);
+        expect([...calls].sort()).toEqual(expected.sort());
     });
 
     it("onBlockChanged does the same", () =>
@@ -179,5 +180,72 @@ describe("ChunkRenderer.rebuildBlockAndNeighbours", () =>
         // the changed block now has a mesh, and its neighbour at x = 1 was rebuilt
         expect(own.length).toBe(2);
         expect(own.find((mesh) => mesh.position.x === 1)).not.toBe(before);
+    });
+});
+
+describe("ChunkRenderer, covered faces", () =>
+{
+    it("draws a block's arms as cutouts while its face is open, and as a plain cube when its only arms are covered", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        // an arm on the +X face (face 0, arm 2)
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(0, 2));
+        renderer.rebuildChunk(0, 0, 0);
+        expect(getDrawn(scene).own.length).toBe(1);
+
+        // a block placed next to it, on the +X side, covers the face : the neighbour call redraws the covered block
+        world.setBlock(1, 0, 0, 1);
+        renderer.onBlockChanged(1, 0, 0);
+        const drawn = getDrawn(scene);
+        expect(drawn.own.length).toBe(0);
+        expect(drawn.plainCubeCount).toBe(2);
+        // the arm is still in the base mask
+        expect(world.getBaseMask(0, 0, 0)).toBe(armMask(0, 2));
+    });
+
+    it("draws the cutouts again when the covering block is removed", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(0, 2));
+        world.setBlock(1, 0, 0, 1);
+        renderer.rebuildChunk(0, 0, 0);
+        expect(getDrawn(scene).own.length).toBe(0);
+
+        world.setBlock(1, 0, 0, 0);
+        renderer.onBlockChanged(1, 0, 0);
+        const drawn = getDrawn(scene);
+        expect(drawn.own.length).toBe(1);
+        expect(drawn.plainCubeCount).toBe(0);
+    });
+
+    it("leaves out the arms on both blocks that have arms on the face they share", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(0, 2));
+        world.setBlock(1, 0, 0, 1);
+        world.setBaseMask(1, 0, 0, armMask(1, 3));
+        renderer.rebuildChunk(0, 0, 0);
+
+        const drawn = getDrawn(scene);
+        expect(drawn.own.length).toBe(0);
+        expect(drawn.plainCubeCount).toBe(2);
+    });
+
+    it("keeps the cutouts on the faces that are not covered", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        // arms on the +X face (covered by the block at x = 1) and on the +Z face (open)
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, getMaskWithBit(armMask(0, 2), getArmBitIndex(4, 1), true));
+        world.setBlock(1, 0, 0, 1);
+        renderer.rebuildChunk(0, 0, 0);
+
+        const own = getDrawn(scene).own;
+        expect(own.length).toBe(1);
+        // the open face's arm still cuts the block : a plain cube would have 12 triangles
+        expect(own[0].geometry.index.count / 3).toBeGreaterThan(12);
     });
 });

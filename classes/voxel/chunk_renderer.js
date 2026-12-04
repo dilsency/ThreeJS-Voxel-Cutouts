@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import {generateBlockGeometry} from "./block_geometry.js";
 import {affectedBlocks} from "./affected_neighbours.js";
+import {computeCombinedMask} from "./combined_mask.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
@@ -13,7 +14,7 @@ export class ChunkRenderer
     #world;
     #cache;
     #material;
-    // "x,y,z" -> THREE.Mesh : one mesh per block with an base mask
+    // "x,y,z" -> THREE.Mesh : one mesh per block with a base mask
     #blockMeshes = new Map();
     // "cx,cy,cz" -> Set of "x,y,z" : the blocks of that chunk that have a mesh of their own
     #chunkBlockKeys = new Map();
@@ -37,8 +38,8 @@ export class ChunkRenderer
 
     // #region minimal real body
     // draws every solid block of the chunk
-    // blocks without a channel are plain cubes (one instanced mesh) ; blocks with an base mask get their own mesh from the generator
-    // it does not touch the combined mask, rotations or the mesh cache yet (plan Task 10 replaces this)
+    // blocks without a channel are plain cubes (one instanced mesh) ; blocks with a base mask get their own mesh from the generator
+    // each block is drawn from its combined mask (its base mask, minus the arms on faces that a solid neighbour covers) ; rotations and the mesh cache are not used yet (plan Task 10 replaces this)
     rebuildChunk(cx, cy, cz)
     {
         const chunkKey = cx + "," + cy + "," + cz;
@@ -54,7 +55,7 @@ export class ChunkRenderer
         const plainPositions = [];
         this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
         {
-            const mask = this.#world.getBaseMask(x, y, z);
+            const mask = computeCombinedMask(this.#world, x, y, z);
             if(mask === 0n)
             {
                 plainPositions.push([x, y, z]);
@@ -67,7 +68,7 @@ export class ChunkRenderer
         this.#addPlainMesh(chunkKey, plainPositions);
     }
 
-    // rebuilds the mesh of a single block, from the world's current id and base mask
+    // rebuilds the mesh of a single block, from the world's current id and the block's combined mask
     // the block can have become air, a plain cube, or a block with channels ; the old mesh is removed and the new one drawn
     // a plain cube has no mesh of its own, so when the block changes between plain and anything else, the chunk's one instanced mesh of plain cubes is rebuilt too
     rebuildBlock(x, y, z)
@@ -76,7 +77,7 @@ export class ChunkRenderer
         const chunkKey = cx + "," + cy + "," + cz;
         const blockKey = x + "," + y + "," + z;
 
-        const mask = this.#world.getBaseMask(x, y, z);
+        const mask = computeCombinedMask(this.#world, x, y, z);
         const isPlain = this.#world.isSolid(x, y, z) && mask === 0n;
         const wasPlain = this.#chunkPlainKeys.get(chunkKey)?.has(blockKey) ?? false;
 
@@ -95,7 +96,7 @@ export class ChunkRenderer
     }
 
     // rebuilds the block and every block its change can affect : the 6 face neighbours and the 12 edge-diagonal neighbours (see affectedBlocks)
-    // while the combined mask is not used yet, a neighbour's mesh comes out the same as before ; the call is here for when it is
+    // a neighbour's combined mask can change when this block does (a covered face), so its mesh is rebuilt too
     rebuildBlockAndNeighbours(x, y, z)
     {
         this.rebuildBlock(x, y, z);
@@ -190,7 +191,7 @@ export class ChunkRenderer
         const plainPositions = [];
         this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
         {
-            if(this.#world.getBaseMask(x, y, z) === 0n)
+            if(computeCombinedMask(this.#world, x, y, z) === 0n)
             {
                 plainPositions.push([x, y, z]);
             }
