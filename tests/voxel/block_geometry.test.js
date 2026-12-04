@@ -98,16 +98,16 @@ describe("generateBlockGeometry, plain cube", () =>
     });
 });
 
-describe("generateBlockGeometry, straight gutter on the +Z face", () =>
+describe("generateBlockGeometry, two opposite arms on the +Z face", () =>
 {
-    // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arms 0 and 1 make a gutter running left to right
+    // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arms 0 and 1 together run left to right
     const mask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
 
     // the options are passed explicitly, so the expected numbers below do not depend on DEFAULT_GEOMETRY_OPTIONS
     const options = {gutterRadius: 0.25, segments: 16};
     const geometry = generateBlockGeometry(mask, options);
 
-    // area of a half-polygon of the given segment count and radius, times the gutter's length of 1
+    // area of a half-polygon of the given segment count and radius, times the groove's length of 1
     const grooveVolume = (options.segments / 2) * options.gutterRadius * options.gutterRadius * Math.sin(Math.PI / options.segments);
 
     it("has 80 triangles with 16 segments", () =>
@@ -138,9 +138,9 @@ describe("generateBlockGeometry, straight gutter on the +Z face", () =>
         expect(getSignedVolume(geometry)).toBeCloseTo(1 - grooveVolume, 6);
     });
 
-    it("works for a gutter on another face and along the other axis", () =>
+    it("works for two opposite arms on another face and along the other axis", () =>
     {
-        // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arms 2 and 3 make a gutter running front to back
+        // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arms 2 and 3 together run front to back
         const otherMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(2, 2), true), getArmBitIndex(2, 3), true);
         const otherGeometry = generateBlockGeometry(otherMask, options);
         expect(getTriangleCount(otherGeometry)).toBe(80);
@@ -154,8 +154,9 @@ describe("generateBlockGeometry, straight gutter on the +Z face", () =>
     it("ignores unsupported bits and logs an error", () =>
     {
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-        const singleArmMask = getMaskWithBit(0n, getArmBitIndex(4, 0), true);
-        expect(getTriangleCount(generateBlockGeometry(singleArmMask))).toBe(12);
+        // arms 0 and 2 on one face meet at an angle (an L), which is not built yet
+        const angledArmsMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 2), true);
+        expect(getTriangleCount(generateBlockGeometry(angledArmsMask))).toBe(12);
         expect(spy).toHaveBeenCalledTimes(1);
         spy.mockRestore();
     });
@@ -163,13 +164,13 @@ describe("generateBlockGeometry, straight gutter on the +Z face", () =>
 
 function getGrooveVolume(options)
 {
-    // area of the half-polygon of the ring, times the gutter's length of 1
+    // area of the half-polygon of the ring, times the groove's length of 1
     return (options.segments / 2) * options.gutterRadius * options.gutterRadius * Math.sin(Math.PI / options.segments);
 }
 
-describe("generateBlockGeometry, straight gutters on the front and back faces", () =>
+describe("generateBlockGeometry, two opposite arms on each of the front and back faces", () =>
 {
-    // faces 4 (+Z) and 5 (-Z), arms 0 and 1 (+X and -X) : both gutters exit through the +X and -X faces
+    // faces 4 (+Z) and 5 (-Z), arms 0 and 1 (+X and -X) on each : all four arms exit through the +X and -X faces
     let mask = 0n;
     for(const face of [4, 5])
     {
@@ -182,7 +183,7 @@ describe("generateBlockGeometry, straight gutters on the front and back faces", 
 
     it("has 148 triangles with 16 segments", () =>
     {
-        // two gutter faces of 36, two faces with two notches each of 36, two plain faces of 2
+        // two faces with arms of 36, two faces with two notches each of 36, two plain faces of 2
         expect(getTriangleCount(geometry)).toBe(148);
     });
 
@@ -205,10 +206,10 @@ describe("generateBlockGeometry, straight gutters on the front and back faces", 
         expect(getSignedVolume(geometry)).toBeCloseTo(1 - 2 * getGrooveVolume(options), 6);
     });
 
-    it("for now ignores a gutter on a face that another gutter notches, and logs one error", () =>
+    it("for now ignores arms on a face that other arms notch, and logs one error", () =>
     {
-        // a straight gutter on the +X face (face 0), arms 2 and 3 (+Z and -Z), exits through the front and back faces
-        // face 0 comes first in the scan, so it is accepted, and the front and back gutters are ignored
+        // two opposite arms on the +X face (face 0), arms 2 and 3 (+Z and -Z), exit through the front and back faces
+        // face 0 comes first in the scan, so it is accepted, and the arms on the front and back faces are ignored
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
         let conflictingMask = mask;
         conflictingMask = getMaskWithBit(conflictingMask, getArmBitIndex(0, 2), true);
@@ -221,6 +222,126 @@ describe("generateBlockGeometry, straight gutters on the front and back faces", 
             expect(count).toBe(2);
         }
         expect(getSignedVolume(conflictingGeometry)).toBeCloseTo(1 - getGrooveVolume(options), 6);
+    });
+});
+
+function getPitVolume(options)
+{
+    // the dome is stacked frustums of a polygon with 2 * segments sides, one per step of the ring ; the last one is a cone
+    const around = options.segments * 2;
+    const half = options.segments / 2;
+    const polygonArea = (distance) => (around / 2) * distance * distance * Math.sin(2 * Math.PI / around);
+
+    let volume = 0;
+    for(let k = 0; k < half; k++)
+    {
+        const upperAngle = Math.PI * k / options.segments;
+        const lowerAngle = Math.PI * (k + 1) / options.segments;
+        const upperArea = polygonArea(options.gutterRadius * Math.cos(upperAngle));
+        const lowerArea = k + 1 === half ? 0 : polygonArea(options.gutterRadius * Math.cos(lowerAngle));
+        const height = options.gutterRadius * (Math.sin(lowerAngle) - Math.sin(upperAngle));
+        volume += height / 3 * (upperArea + lowerArea + Math.sqrt(upperArea * lowerArea));
+    }
+    return volume;
+}
+
+describe("generateBlockGeometry, a pit in the center of the +Z face", () =>
+{
+    // face 4 is +Z ; no arms, just the pit
+    const options = {gutterRadius: 0.25, segments: 16, pitFaces: [4]};
+    const geometry = generateBlockGeometry(0n, options);
+
+    it("has 526 triangles with 16 segments", () =>
+    {
+        // the dome : 7 rings of 32 quads (448 triangles) and a fan of 32 ; the face with a hole : 36 ; five plain faces : 10
+        expect(getTriangleCount(geometry)).toBe(526);
+    });
+
+    it("keeps the unit cube's bounding box, has unit normals and no NaN", () =>
+    {
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed : every edge is shared by exactly two triangles", () =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    });
+
+    it("faces outward, and its volume is the cube minus the faceted dome", () =>
+    {
+        expect(getSignedVolume(geometry)).toBeCloseTo(1 - getPitVolume(options), 6);
+    });
+
+    it("with an odd segment count logs one error and leaves the face plain", () =>
+    {
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const oddGeometry = generateBlockGeometry(0n, {gutterRadius: 0.25, segments: 5, pitFaces: [4]});
+        expect(getTriangleCount(oddGeometry)).toBe(12);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+
+    it("for now ignores pitFaces when the mask has arms, and logs one error", () =>
+    {
+        const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const armsMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
+        const armsGeometry = generateBlockGeometry(armsMask, {gutterRadius: 0.25, segments: 16, pitFaces: [2]});
+        expect(getTriangleCount(armsGeometry)).toBe(80);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+});
+
+describe("generateBlockGeometry, a single arm from an edge to the center", () =>
+{
+    // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arm 1 runs from the left (-X) edge to the center and ends in half of the pit
+    const mask = getMaskWithBit(0n, getArmBitIndex(4, 1), true);
+    const options = {gutterRadius: 0.25, segments: 16};
+    const geometry = generateBlockGeometry(mask, options);
+
+    // half the groove's length, and half the dome
+    const expectedVolume = 1 - getGrooveVolume(options) / 2 - getPitVolume(options) / 2;
+
+    it("has 320 triangles with 16 segments", () =>
+    {
+        // the groove : 32 ; the half dome : 7 rings of 16 quads (224) and a fan of 16 ; the face with the slot : 21 ; the notched exit face : 19 ; four plain faces : 8
+        expect(getTriangleCount(geometry)).toBe(320);
+    });
+
+    it("keeps the unit cube's bounding box, has unit normals and no NaN", () =>
+    {
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("is closed, faces outward, and its volume is the cube minus half a groove and half a dome", () =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(geometry)).toBeCloseTo(expectedVolume, 6);
+    });
+
+    it("works for every arm on every face", () =>
+    {
+        for(let face = 0; face < 6; face++)
+        {
+            for(let arm = 0; arm < 4; arm++)
+            {
+                const armGeometry = generateBlockGeometry(getMaskWithBit(0n, getArmBitIndex(face, arm), true), options);
+                expect(getTriangleCount(armGeometry)).toBe(320);
+                for(const count of getEdgeUseCounts(armGeometry).values())
+                {
+                    expect(count).toBe(2);
+                }
+                expect(getSignedVolume(armGeometry)).toBeCloseTo(expectedVolume, 6);
+            }
+        }
     });
 });
 

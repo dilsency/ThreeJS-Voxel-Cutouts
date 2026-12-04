@@ -10,6 +10,7 @@ import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
+import {generateBlockGeometry} from "./classes/voxel/block_geometry.js";
 
 // bare minimum
 var scene;
@@ -124,8 +125,8 @@ function init()
         //
         console.log("init world");
 
-        // front (+Z) and back (-Z) faces : a straight gutter from the left edge to the right edge (arms 0 and 1 on each)
-        // both exit through the +X and -X faces, so each of those faces gets two notches, one along each edge
+        // front (+Z) and back (-Z) faces : arms 0 and 1 (+X and -X) on each, which together run from the left edge to the right edge
+        // the arms exit through the +X and -X faces, so each of those faces gets two notches, one along each edge
         world = new World();
         world.setBlock(0, 0, 0, 1);
         let mask = 0n;
@@ -135,6 +136,11 @@ function init()
             mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
         }
         world.setAuthoredMask(0, 0, 0, mask);
+
+        // a second block, to the left : a single arm on its front (+Z) face, arm 1 (-X), from the left edge to the center
+        // the arm ends in half of the center pit, and exits through the -X face, which gets one notch
+        world.setBlock(-2, 0, 0, 1);
+        world.setAuthoredMask(-2, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
     }
 
     //
@@ -150,6 +156,15 @@ function init()
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material);
         chunkRenderer.rebuildChunk(0, 0, 0);
+        // the block at x = -2 lives in chunk -1
+        chunkRenderer.rebuildChunk(-1, 0, 0);
+
+        // TEMPORARY : a cube with only a center pit on its front (+Z) face, next to the cube with arms
+        // a pit without arms has no state in the mask, so it is built directly and does not go through the world
+        const pitMesh = new THREE.Mesh(generateBlockGeometry(0n, {pitFaces: [4]}), material);
+        pitMesh.position.set(2, 0, 0);
+        pitMesh.add(new THREE.Mesh(pitMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
+        scene.add(pitMesh);
     }
 
     //
