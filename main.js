@@ -10,7 +10,6 @@ import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
-import {generateBlockGeometry, generateLShapeSpikeGeometry} from "./classes/voxel/block_geometry.js";
 
 // bare minimum
 var scene;
@@ -137,38 +136,10 @@ function init()
         }
         world.setBaseMask(0, 0, 0, mask);
 
-        // a second block, to the left : a single arm on its front (+Z) face, arm 1 (-X), from the left edge to the center
-        // the arm ends in half of the center pit, and exits through the -X face, which gets one notch
-        world.setBlock(-2, 0, 0, 1);
-        world.setBaseMask(-2, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
-
-        // a third block, further left : the front and back pairs of the first block, plus a single arm on its top (+Y) face going left
-        // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arm 1 is -X, so the arm also exits through the -X face, which is already notched by the pairs
-        world.setBlock(-4, 0, 0, 1);
-        world.setBaseMask(-4, 0, 0, getMaskWithBit(mask, getArmBitIndex(2, 1), true));
-
-        // a row below : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
-        // the swept builder does not build these, so their geometry falls back to the trough (exact openings, vertical walls, flat floor)
-        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
-        const shapeBlocks = [
-            [[[4, 1], [4, 2]], -4],
-            [[[4, 0], [4, 1], [4, 2]], -2],
-            [[[4, 0], [4, 1], [4, 2], [4, 3]], 0],
-            [[[4, 0], [4, 1], [1, 1]], 2],
-            // horizontal arms on every face except the top and bottom : faces 0 and 1 (+X, -X) have arms 2 and 3 (+Z, -Z), faces 4 and 5 (+Z, -Z) have arms 0 and 1 (+X, -X)
-            // together they run as a ring around the block, and meet at its four vertical corner edges
-            [[[0, 2], [0, 3], [1, 2], [1, 3], [4, 0], [4, 1], [5, 0], [5, 1]], 4],
-        ];
-        for(const [arms, x] of shapeBlocks)
-        {
-            let shapeMask = 0n;
-            for(const [face, arm] of arms)
-            {
-                shapeMask = getMaskWithBit(shapeMask, getArmBitIndex(face, arm), true);
-            }
-            world.setBlock(x, -2, 0, 1);
-            world.setBaseMask(x, -2, 0, shapeMask);
-        }
+        // a second block, right next to the first one on the +X side, touching it : a single arm on its front (+Z) face, arm 1 (-X), from the center to the edge it shares with the first block
+        // the arm ends in half of the center pit, and exits through the -X face, which meets the first block's +X face where its pair of arms exits, so the two gutters line up
+        world.setBlock(1, 0, 0, 1);
+        world.setBaseMask(1, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
     }
 
     //
@@ -183,15 +154,11 @@ function init()
         // this only changes the depth test, never the vertex data ; it is only needed while the wireframe is shown
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material);
+        // both blocks live in chunk (0, 0, 0)
         chunkRenderer.rebuildChunk(0, 0, 0);
-        // the block at x = -2 lives in chunk -1
-        chunkRenderer.rebuildChunk(-1, 0, 0);
-        // the row below, at y = -2, lives in the chunks under those
-        chunkRenderer.rebuildChunk(-1, -1, 0);
-        chunkRenderer.rebuildChunk(0, -1, 0);
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
-        // for example : voxel.world.setBaseMask(-2, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(-2, 0, 0);
+        // for example : voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
         // or : voxel.randomizeBlock(0, 0, 0) ; voxel.randomizeBlock(0, 0, 0, 0.5) for more arms ; voxel.randomizeBlock(0, 0, 0, 0) to clear them
         // randomizeBlock gives a solid block a random base mask (armChance is the chance of each of the 24 arms, 0.2 by default) and redraws it and its neighbours
         // it returns the new mask, or false when the block is air
@@ -204,21 +171,6 @@ function init()
             return mask;
         }
         window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock};
-
-        // TEMPORARY : a cube with only a center pit on its front (+Z) face, next to the cube with arms
-        // a pit without arms has no state in the mask, so it is built directly and does not go through the world
-        const pitMesh = new THREE.Mesh(generateBlockGeometry(0n, {pitFaces: [4]}), material);
-        pitMesh.position.set(2, 0, 0);
-        pitMesh.add(new THREE.Mesh(pitMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
-        scene.add(pitMesh);
-
-        // TEMPORARY SPIKE : an L, an arm from the left to the center and an arm from the top to the center, with the pit in the middle
-        // the crossing of the two arms is only approximated, so the corner may look strange ; it is built directly and does not go through the world
-        const lShapeMesh = new THREE.Mesh(generateLShapeSpikeGeometry(), material);
-        lShapeMesh.position.set(0, 1.4, 0);
-        lShapeMesh.add(new THREE.Mesh(lShapeMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
-        scene.add(lShapeMesh);
-
     }
 
     //
