@@ -146,6 +146,26 @@ function init()
         // face 2 is +Y, its arms are [+X, -X, +Z, -Z] ; arm 1 is -X, so the arm also exits through the -X face, which is already notched by the pairs
         world.setBlock(-4, 0, 0, 1);
         world.setAuthoredMask(-4, 0, 0, getMaskWithBit(mask, getArmBitIndex(2, 1), true));
+
+        // a row below : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
+        // the swept builder does not build these, so their geometry falls back to the trough (exact openings, vertical walls, flat floor)
+        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
+        const shapeBlocks = [
+            [[[4, 1], [4, 2]], -4],
+            [[[4, 0], [4, 1], [4, 2]], -2],
+            [[[4, 0], [4, 1], [4, 2], [4, 3]], 0],
+            [[[4, 0], [4, 1], [1, 1]], 2],
+        ];
+        for(const [arms, x] of shapeBlocks)
+        {
+            let shapeMask = 0n;
+            for(const [face, arm] of arms)
+            {
+                shapeMask = getMaskWithBit(shapeMask, getArmBitIndex(face, arm), true);
+            }
+            world.setBlock(x, -2, 0, 1);
+            world.setAuthoredMask(x, -2, 0, shapeMask);
+        }
     }
 
     //
@@ -163,6 +183,9 @@ function init()
         chunkRenderer.rebuildChunk(0, 0, 0);
         // the block at x = -2 lives in chunk -1
         chunkRenderer.rebuildChunk(-1, 0, 0);
+        // the row below, at y = -2, lives in the chunks under those
+        chunkRenderer.rebuildChunk(-1, -1, 0);
+        chunkRenderer.rebuildChunk(0, -1, 0);
 
         // TEMPORARY : a cube with only a center pit on its front (+Z) face, next to the cube with arms
         // a pit without arms has no state in the mask, so it is built directly and does not go through the world
@@ -178,39 +201,6 @@ function init()
         lShapeMesh.add(new THREE.Mesh(lShapeMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
         scene.add(lShapeMesh);
 
-        // TEMPORARY : a row of shell-only blocks below, built with the skipInterior option : the faces with the openings cut out, no groove walls and no pit
-        // they show arm data that the full builder does not support yet ; the inside is drawn dark through the openings
-        // they are built directly and do not go through the world
-        // a second row below that uses the trough option instead : the same openings, with vertical walls and a flat floor, so the mesh is closed
-        function addShellTestBlock(arms, x, y, geometryOptions)
-        {
-            let mask = 0n;
-            for(const [face, arm] of arms)
-            {
-                mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
-            }
-            const shellMesh = new THREE.Mesh(generateBlockGeometry(mask, geometryOptions), material);
-            shellMesh.position.set(x, y, 0);
-            if(geometryOptions.skipInterior)
-            {
-                shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x202020, side: THREE.BackSide})));
-            }
-            shellMesh.add(new THREE.Mesh(shellMesh.geometry, new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true})));
-            scene.add(shellMesh);
-        }
-        // from left to right : an L, a T, a plus, and a pair on the front face with an arm on the -X face that the pair exits through
-        // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; face 1 is -X, its arms are [+Y, -Y, +Z, -Z]
-        const shellTestBlocks = [
-            [[[4, 1], [4, 2]], -4],
-            [[[4, 0], [4, 1], [4, 2]], -2],
-            [[[4, 0], [4, 1], [4, 2], [4, 3]], 0],
-            [[[4, 0], [4, 1], [1, 1]], 2],
-        ];
-        for(const [arms, x] of shellTestBlocks)
-        {
-            addShellTestBlock(arms, x, -2.2, {skipInterior: true});
-            addShellTestBlock(arms, x, -4.4, {trough: true});
-        }
     }
 
     //

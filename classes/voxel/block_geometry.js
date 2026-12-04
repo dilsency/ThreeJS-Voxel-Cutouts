@@ -5,9 +5,12 @@ import {getArmBitIndex, hasBit} from "./mask.js";
 
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
 // a pit without arms has no state in the mask, so it is requested here instead
-// skipInterior is TEMPORARY : build only the faces with the openings cut out of them, for any arm data, and no groove walls or pit, so the mesh is open
-// trough is TEMPORARY : like skipInterior, but every opening also gets vertical walls and a flat floor, as deep as gutterRadius, and the notches are rectangular
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], skipInterior: false, trough: false };
+// style picks how the gutters are built :
+//   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
+//   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
+//   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5 };
+// the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
 
 // the ring of 2D points describing a channel sliced across
 // x : across the groove ; y : depth, 0 at the cube's surface and negative going into the block
@@ -511,7 +514,14 @@ function generateShellGeometry(mask, settings)
     const shapesByFace = [[], [], [], [], [], []];
     const openingsByFace = [[], [], [], [], [], []];
     // the cross-section at a cube edge : the groove's half-circle, or with trough a rectangle as wide as the slot and as deep as the trough
-    const notchRing = settings.trough ? [[radius, 0], [radius, -radius], [-radius, -radius], [-radius, 0]] : ring;
+    // the trough's profile : a vertical wall down to wallDepth, a slope in to the flat floor at the full depth (the radius), which is floorInset narrower on each side
+    // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
+    const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
+    const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
+    // points that coincide are dropped, so a profile without a slope is the plain rectangle
+    const troughRing = [[radius, 0], [radius, -wallDepth], [radius - floorInset, -radius], [-(radius - floorInset), -radius], [-radius, -wallDepth], [-radius, 0]]
+        .filter((point, index, points) => index === 0 || Math.hypot(point[0] - points[index - 1][0], point[1] - points[index - 1][1]) > 1e-9);
+    const notchRing = settings.style === "trough" ? troughRing : ring;
     for(let face = 0; face < 6; face++)
     {
         const axis = Math.floor(face / 2);
@@ -612,7 +622,7 @@ function generateShellGeometry(mask, settings)
     // each face's openings, as one outline cut to the square, get a flat floor and vertical walls, down to the radius
     // an outline edge that lies along the cube's boundary has no wall : that is where the trough opens into the next block, and the notch there has the same rectangle
     // the outline comes from the same union as the faces, so any combination of arms works without special cases
-    if(settings.trough)
+    if(settings.style === "trough")
     {
         for(let face = 0; face < 6; face++)
         {
@@ -645,16 +655,9 @@ function generateShellGeometry(mask, settings)
                 const contour = rings[0];
                 const holes = rings.slice(1);
 
-                // the floor, facing up out of the cube
-                const floorIds = [...contour, ...holes.flat()].map(([u, v]) => builder.addVertex(getPosition(u, v, radius), normal));
-                const floorTriangles = THREE.ShapeUtils.triangulateShape(contour.map(([u, v]) => new THREE.Vector2(u, v)), holes.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
-                for(const [a, b, c] of floorTriangles)
-                {
-                    builder.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
-                }
-
-                // the walls, one quad per outline edge, facing into the opening
-                rings.forEach((points, ringIndex) =>
+                // for each ring : the direction into the opening of every edge, and the ring pulled inwards for the flat floor
+                // an edge on the cube's boundary is not pulled in, so that the floor's edge there matches the notch's profile
+                const insetRings = rings.map((points, ringIndex) =>
                 {
                     let area = 0;
                     for(let i = 0; i < points.length; i++)
@@ -666,32 +669,95 @@ function generateShellGeometry(mask, settings)
                     // the opening lies to the left of a counter-clockwise outer ring and of a clockwise hole ring ; the other way round it lies to the right
                     const flip = (ringIndex === 0) !== (area > 0);
 
-                    for(let i = 0; i < points.length; i++)
+                    const edges = points.map(([pu, pv], i) =>
                     {
-                        const [pu, pv] = points[i];
                         const [qu, qv] = points[(i + 1) % points.length];
                         const length = Math.hypot(qu - pu, qv - pv);
                         const onBoundaryU = Math.abs(Math.abs(pu) - 0.5) < 1e-9 && Math.abs(pu - qu) < 1e-9;
                         const onBoundaryV = Math.abs(Math.abs(pv) - 0.5) < 1e-9 && Math.abs(pv - qv) < 1e-9;
-                        if(length < 1e-12 || onBoundaryU || onBoundaryV)
+                        const inward = length < 1e-12 ? [0, 0] : (flip ? [(qv - pv) / length, -(qu - pu) / length] : [-(qv - pv) / length, (qu - pu) / length]);
+                        return {skip: length < 1e-12 || onBoundaryU || onBoundaryV, inward: inward, inset: (onBoundaryU || onBoundaryV) ? 0 : floorInset};
+                    });
+
+                    // each corner moves to where its two edges' pulled-in lines meet ; with parallel edges it moves straight in
+                    const inset = points.map(([pu, pv], i) =>
+                    {
+                        const before = edges[(i + points.length - 1) % points.length];
+                        const after = edges[i];
+                        const determinant = before.inward[0] * after.inward[1] - before.inward[1] * after.inward[0];
+                        if(Math.abs(determinant) < 1e-9)
+                        {
+                            return [pu + after.inward[0] * after.inset, pv + after.inward[1] * after.inset];
+                        }
+                        const moveU = (before.inset * after.inward[1] - after.inset * before.inward[1]) / determinant;
+                        const moveV = (before.inward[0] * after.inset - after.inward[0] * before.inset) / determinant;
+                        return [pu + moveU, pv + moveV];
+                    });
+                    return {points: points, edges: edges, inset: inset};
+                });
+
+                // the floor, facing up out of the cube : the pulled-in rings, flat at the full depth
+                const floorContour = insetRings[0].inset;
+                const floorHoles = insetRings.slice(1).map((entry) => entry.inset);
+                const floorIds = [...floorContour, ...floorHoles.flat()].map(([u, v]) => builder.addVertex(getPosition(u, v, radius), normal));
+                const floorTriangles = THREE.ShapeUtils.triangulateShape(floorContour.map(([u, v]) => new THREE.Vector2(u, v)), floorHoles.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
+                for(const [a, b, c] of floorTriangles)
+                {
+                    builder.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
+                }
+
+                // the walls and the slopes, quads per outline edge, facing into the opening
+                // the wall is vertical from the face down to the wall depth, the slope runs from there to the pulled-in floor edge at the full depth
+                for(const {points, edges, inset} of insetRings)
+                {
+                    for(let i = 0; i < points.length; i++)
+                    {
+                        const edge = edges[i];
+                        if(edge.skip)
                         {
                             continue;
                         }
+                        const [pu, pv] = points[i];
+                        const [qu, qv] = points[(i + 1) % points.length];
+                        const [pInU, pInV] = inset[i];
+                        const [qInU, qInV] = inset[(i + 1) % points.length];
 
                         const wallNormal = [0, 0, 0];
-                        wallNormal[axisU] = (flip ? 1 : -1) * (qv - pv) / length;
-                        wallNormal[axisV] = (flip ? -1 : 1) * (qu - pu) / length;
+                        wallNormal[axisU] = edge.inward[0];
+                        wallNormal[axisV] = edge.inward[1];
 
-                        const ids = [
-                            builder.addVertex(getPosition(pu, pv, 0), wallNormal),
-                            builder.addVertex(getPosition(qu, qv, 0), wallNormal),
-                            builder.addVertex(getPosition(qu, qv, radius), wallNormal),
-                            builder.addVertex(getPosition(pu, pv, radius), wallNormal),
-                        ];
-                        builder.addTriangle(ids[0], ids[1], ids[2]);
-                        builder.addTriangle(ids[0], ids[2], ids[3]);
+                        if(wallDepth > 1e-9)
+                        {
+                            const ids = [
+                                builder.addVertex(getPosition(pu, pv, 0), wallNormal),
+                                builder.addVertex(getPosition(qu, qv, 0), wallNormal),
+                                builder.addVertex(getPosition(qu, qv, wallDepth), wallNormal),
+                                builder.addVertex(getPosition(pu, pv, wallDepth), wallNormal),
+                            ];
+                            builder.addTriangle(ids[0], ids[1], ids[2]);
+                            builder.addTriangle(ids[0], ids[2], ids[3]);
+                        }
+
+                        if(radius - wallDepth > 1e-9)
+                        {
+                            // a slope falls (radius - wallDepth) over floorInset, so it faces up and into the opening
+                            const slopeNormal = [0, 0, 0];
+                            slopeNormal[axisU] = edge.inward[0] * (radius - wallDepth);
+                            slopeNormal[axisV] = edge.inward[1] * (radius - wallDepth);
+                            slopeNormal[axis] = normal[axis] * floorInset;
+                            const slopeLength = Math.hypot(...slopeNormal);
+                            const unitSlopeNormal = slopeNormal.map((value) => value / slopeLength);
+                            const ids = [
+                                builder.addVertex(getPosition(pu, pv, wallDepth), unitSlopeNormal),
+                                builder.addVertex(getPosition(qu, qv, wallDepth), unitSlopeNormal),
+                                builder.addVertex(getPosition(qInU, qInV, radius), unitSlopeNormal),
+                                builder.addVertex(getPosition(pInU, pInV, radius), unitSlopeNormal),
+                            ];
+                            builder.addTriangle(ids[0], ids[1], ids[2]);
+                            builder.addTriangle(ids[0], ids[2], ids[3]);
+                        }
                     }
-                });
+                }
             }
         }
     }
@@ -701,12 +767,12 @@ function generateShellGeometry(mask, settings)
 }
 
 // position, normal, index ; unit cube spanning [-0.5, 0.5]
-// supports a plain cube (mask 0n) and, on each face, a single arm or a pair of opposite arms (a straight run across it) so far
-// with the temporary skipInterior option, only the faces with their openings are built, for any arm data (see generateShellGeometry)
+// by default (style "trough") any arm data is built as cutouts with troughs, see generateShellGeometry
+// style "swept" supports a plain cube (mask 0n) and, on each face, a single arm or a pair of opposite arms (a straight run across it), and falls back to the trough for the rest
 export function generateBlockGeometry(mask, options)
 {
     const settings = {...DEFAULT_GEOMETRY_OPTIONS, ...options};
-    if(settings.skipInterior || settings.trough)
+    if(settings.style !== "swept")
     {
         return generateShellGeometry(mask, settings);
     }
@@ -759,10 +825,11 @@ export function generateBlockGeometry(mask, options)
         }
     }
 
-    // anything else in the mask is not supported yet
+    // anything else in the mask (an L, a T, a plus, or arms that meet notches) is not supported by the swept builder
+    // the whole block then falls back to the trough : exact openings, vertical walls and a flat floor, an approximation of the gutter's round inside
     if((mask & ~supportedBits) !== 0n)
     {
-        console.error("[voxel-channels] generateBlockGeometry: only a single arm or a pair of opposite arms per face is supported so far, and no face may carry arms and also be notched ; the other mask bits are ignored");
+        return generateShellGeometry(mask, {...settings, style: "trough"});
     }
     // #endregion find the arms
 

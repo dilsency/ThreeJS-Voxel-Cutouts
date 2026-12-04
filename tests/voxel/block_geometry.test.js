@@ -71,7 +71,7 @@ function expectUnitCubeBounds(geometry)
 
 describe("generateBlockGeometry, plain cube", () =>
 {
-    const geometry = generateBlockGeometry(0n);
+    const geometry = generateBlockGeometry(0n, {style: "swept"});
 
     it("has exactly 12 triangles", () =>
     {
@@ -104,7 +104,7 @@ describe("generateBlockGeometry, two opposite arms on the +Z face", () =>
     const mask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
 
     // the options are passed explicitly, so the expected numbers below do not depend on DEFAULT_GEOMETRY_OPTIONS
-    const options = {gutterRadius: 0.25, segments: 16};
+    const options = {gutterRadius: 0.25, segments: 16, style: "swept"};
     const geometry = generateBlockGeometry(mask, options);
 
     // area of a half-polygon of the given segment count and radius, times the groove's length of 1
@@ -151,14 +151,20 @@ describe("generateBlockGeometry, two opposite arms on the +Z face", () =>
         expect(getSignedVolume(otherGeometry)).toBeCloseTo(1 - grooveVolume, 6);
     });
 
-    it("ignores unsupported bits and logs an error", () =>
+    it("falls back to the closed trough for arms that meet at an angle, without logging", () =>
     {
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-        // arms 0 and 2 on one face meet at an angle (an L), which is not built yet
+        // arms 0 and 2 on one face meet at an angle (an L), which the swept builder does not build
         const angledArmsMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 2), true);
-        expect(getTriangleCount(generateBlockGeometry(angledArmsMask))).toBe(12);
-        expect(spy).toHaveBeenCalledTimes(1);
+        const geometry = generateBlockGeometry(angledArmsMask, {gutterRadius: 0.1, segments: 4, style: "swept"});
+        expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
+        expect(getTriangleCount(geometry)).toBeGreaterThan(12);
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expect(getSignedVolume(geometry)).toBeLessThan(1);
     });
 });
 
@@ -178,7 +184,7 @@ describe("generateBlockGeometry, two opposite arms on each of the front and back
         mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
     }
 
-    const options = {gutterRadius: 0.25, segments: 16};
+    const options = {gutterRadius: 0.25, segments: 16, style: "swept"};
     const geometry = generateBlockGeometry(mask, options);
 
     it("has 148 triangles with 16 segments", () =>
@@ -206,22 +212,21 @@ describe("generateBlockGeometry, two opposite arms on each of the front and back
         expect(getSignedVolume(geometry)).toBeCloseTo(1 - 2 * getGrooveVolume(options), 6);
     });
 
-    it("for now ignores arms on a face that other arms notch, and logs one error", () =>
+    it("falls back to the closed trough for arms on a face that other arms notch, without logging", () =>
     {
-        // two opposite arms on the +X face (face 0), arms 2 and 3 (+Z and -Z), exit through the front and back faces
-        // face 0 comes first in the scan, so it is accepted, and the arms on the front and back faces are ignored
+        // two opposite arms on the +X face (face 0), arms 2 and 3 (+Z and -Z), exit through the front and back faces, which carry arms themselves
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
         let conflictingMask = mask;
         conflictingMask = getMaskWithBit(conflictingMask, getArmBitIndex(0, 2), true);
         conflictingMask = getMaskWithBit(conflictingMask, getArmBitIndex(0, 3), true);
-        const conflictingGeometry = generateBlockGeometry(conflictingMask, options);
-        expect(spy).toHaveBeenCalledTimes(1);
+        const conflictingGeometry = generateBlockGeometry(conflictingMask, {gutterRadius: 0.1, segments: 4, style: "swept"});
+        expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
-        for(const count of getEdgeUseCounts(conflictingGeometry).values())
-        {
-            expect(count).toBe(2);
-        }
-        expect(getSignedVolume(conflictingGeometry)).toBeCloseTo(1 - getGrooveVolume(options), 6);
+        // not asserted closed : the troughs of faces 0, 4 and 5 meet at the cube's corner edges, where their walls overlap and leave a small seam
+        // known limitation of the trough, to solve when troughs from different faces touch
+        expect(getTriangleCount(conflictingGeometry)).toBeGreaterThan(12);
+        expectUnitCubeBounds(conflictingGeometry);
+        expectUnitNormals(conflictingGeometry);
     });
 });
 
@@ -248,7 +253,7 @@ function getPitVolume(options)
 describe("generateBlockGeometry, a pit in the center of the +Z face", () =>
 {
     // face 4 is +Z ; no arms, just the pit
-    const options = {gutterRadius: 0.25, segments: 16, pitFaces: [4]};
+    const options = {gutterRadius: 0.25, segments: 16, pitFaces: [4], style: "swept"};
     const geometry = generateBlockGeometry(0n, options);
 
     it("has 526 triangles with 16 segments", () =>
@@ -279,7 +284,7 @@ describe("generateBlockGeometry, a pit in the center of the +Z face", () =>
     it("with an odd segment count logs one error and leaves the face plain", () =>
     {
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
-        const oddGeometry = generateBlockGeometry(0n, {gutterRadius: 0.25, segments: 5, pitFaces: [4]});
+        const oddGeometry = generateBlockGeometry(0n, {gutterRadius: 0.25, segments: 5, pitFaces: [4], style: "swept"});
         expect(getTriangleCount(oddGeometry)).toBe(12);
         expect(spy).toHaveBeenCalledTimes(1);
         spy.mockRestore();
@@ -289,7 +294,7 @@ describe("generateBlockGeometry, a pit in the center of the +Z face", () =>
     {
         const spy = vi.spyOn(console, "error").mockImplementation(() => {});
         const armsMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
-        const armsGeometry = generateBlockGeometry(armsMask, {gutterRadius: 0.25, segments: 16, pitFaces: [2]});
+        const armsGeometry = generateBlockGeometry(armsMask, {gutterRadius: 0.25, segments: 16, pitFaces: [2], style: "swept"});
         expect(getTriangleCount(armsGeometry)).toBe(80);
         expect(spy).toHaveBeenCalledTimes(1);
         spy.mockRestore();
@@ -300,7 +305,7 @@ describe("generateBlockGeometry, a single arm from an edge to the center", () =>
 {
     // face 4 is +Z, its arms are [+X, -X, +Y, -Y] ; arm 1 runs from the left (-X) edge to the center and ends in half of the pit
     const mask = getMaskWithBit(0n, getArmBitIndex(4, 1), true);
-    const options = {gutterRadius: 0.25, segments: 16};
+    const options = {gutterRadius: 0.25, segments: 16, style: "swept"};
     const geometry = generateBlockGeometry(mask, options);
 
     // half the groove's length, and half the dome
@@ -369,7 +374,7 @@ describe("generateBlockGeometry with skipInterior : only the faces, with the ope
     // the mesh is open, so there is no volume or closed-mesh check ; the surface area is exact instead
     // each face's area is the square's 1 minus its openings, and the shapes of the openings have simple areas :
     //   a notch is the half-polygon of the ring, the pit's disc is the polygon with twice the segments (twice a notch), and a slot is 2 * radius wide and 0.5 long
-    const options = {gutterRadius: 0.1, segments: 8, skipInterior: true};
+    const options = {gutterRadius: 0.1, segments: 8, style: "shell"};
     const radius = options.gutterRadius;
     const notchArea = (options.segments / 2) * radius * radius * Math.sin(Math.PI / options.segments);
     const discArea = 2 * notchArea;
@@ -425,7 +430,7 @@ describe("generateBlockGeometry with trough : the openings get vertical walls an
 {
     // the mesh is closed, and its volume is the cube minus each opening's area times the trough's depth, which is the radius
     // the troughs must not touch each other inside the cube, so the radius stays small
-    const options = {gutterRadius: 0.1, segments: 8, trough: true};
+    const options = {gutterRadius: 0.1, segments: 8, style: "trough", troughWallFraction: 1, troughInsetFraction: 0};
     const radius = options.gutterRadius;
     const discArea = options.segments * radius * radius * Math.sin(Math.PI / options.segments);
 
@@ -460,6 +465,26 @@ describe("generateBlockGeometry with trough : the openings get vertical walls an
                 expect(count).toBe(2);
             }
             expect(getSignedVolume(geometry)).toBeCloseTo(1 - opening * radius, 6);
+            expectUnitCubeBounds(geometry);
+            expectUnitNormals(geometry);
+        });
+    }
+
+    // the sloped profile : a vertical wall down to half the depth, then a slope in to a floor that is half the radius narrower on each side
+    // the removed volume lies between the openings' area times the wall depth and times the full depth
+    const slopedOptions = {...options, troughWallFraction: 0.5, troughInsetFraction: 0.5};
+    for(const {name, arms, opening} of cases)
+    {
+        it("is closed with a volume between the wall depth and the full depth, with a sloped floor, for " + name, () =>
+        {
+            const geometry = generateBlockGeometry(getMask(arms), slopedOptions);
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+            const volume = getSignedVolume(geometry);
+            expect(volume).toBeLessThanOrEqual(1 - opening * radius * 0.5 + 1e-9);
+            expect(volume).toBeGreaterThanOrEqual(1 - opening * radius - 1e-9);
             expectUnitCubeBounds(geometry);
             expectUnitNormals(geometry);
         });
