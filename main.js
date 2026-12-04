@@ -7,7 +7,7 @@ import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 // voxel
 import {World} from "./classes/voxel/world.js";
-import {getArmBitIndex, getMaskWithBit} from "./classes/voxel/mask.js";
+import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
 import {generateBlockGeometry, generateLShapeSpikeGeometry} from "./classes/voxel/block_geometry.js";
@@ -192,7 +192,18 @@ function init()
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
         // for example : voxel.world.setBaseMask(-2, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(-2, 0, 0);
-        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit};
+        // or : voxel.randomizeBlock(0, 0, 0) ; voxel.randomizeBlock(0, 0, 0, 0.5) for more arms ; voxel.randomizeBlock(0, 0, 0, 0) to clear them
+        // randomizeBlock gives a solid block a random base mask (armChance is the chance of each of the 24 arms, 0.2 by default) and redraws it and its neighbours
+        // it returns the new mask, or false when the block is air
+        function randomizeBlock(x, y, z, armChance = 0.2)
+        {
+            if(!world.isSolid(x, y, z)){return false;}
+            const mask = getRandomBaseMask(armChance);
+            world.setBaseMask(x, y, z, mask);
+            chunkRenderer.onBlockChanged(x, y, z);
+            return mask;
+        }
+        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock};
 
         // TEMPORARY : a cube with only a center pit on its front (+Z) face, next to the cube with arms
         // a pit without arms has no state in the mask, so it is built directly and does not go through the world

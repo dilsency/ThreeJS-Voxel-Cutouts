@@ -45,3 +45,22 @@ export function getMaskWithBit(mask, bit, on)
     console.error("[voxel-cutouts] not implemented: getMaskWithBit");
     return 0n;
 }
+
+// a base mask with each of the 24 arm bits turned on with the chance armChance (0 to 1), independently of the others
+// tubes are not built yet, so no tube bit is set ; the combined mask's carve bits are not part of a base mask
+// random is any function returning a number from 0 up to but not including 1, Math.random by default, so that a test can pass a seeded one
+export function getRandomBaseMask(armChance = 0.2, random = Math.random)
+{
+    let mask = 0n;
+    for(let face = 0; face < 6; face++)
+    {
+        for(let arm = 0; arm < 4; arm++)
+        {
+            if(random() < armChance)
+            {
+                mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
+            }
+        }
+    }
+    return mask;
+}

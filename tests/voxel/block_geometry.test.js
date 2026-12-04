@@ -1,6 +1,7 @@
 import {describe, it, expect, vi} from "vitest";
 import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
-import {getArmBitIndex, getMaskWithBit} from "../../classes/voxel/mask.js";
+import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {createSeededRandom} from "./seeded_random.js";
 
 // #region helpers
 function getTriangleCount(geometry)
@@ -618,4 +619,35 @@ describe("generateChannelCrossSection", () =>
         expect(spy).toHaveBeenCalledTimes(4);
         spy.mockRestore();
     });
+});
+
+describe("generateBlockGeometry with random base masks", () =>
+{
+    // any mix of arms must still give a closed mesh, with the trough as the default style
+    // the radius is small, so that troughs on different faces do not reach each other inside the cube
+    const options = {gutterRadius: 0.1, segments: 8};
+
+    for(const armChance of [0.1, 0.3, 0.6, 1])
+    {
+        it("is closed with unit normals and the unit cube's bounds for 150 random masks with an arm chance of " + armChance, () =>
+        {
+            const random = createSeededRandom(Math.round(armChance * 100));
+            for(let trial = 0; trial < 150; trial++)
+            {
+                const mask = getRandomBaseMask(armChance, random);
+                const geometry = generateBlockGeometry(mask, options);
+                for(const count of getEdgeUseCounts(geometry).values())
+                {
+                    if(count !== 2)
+                    {
+                        throw new Error("open edge for mask " + mask.toString(2));
+                    }
+                }
+                expectUnitNormals(geometry);
+                expectUnitCubeBounds(geometry);
+                expect(getSignedVolume(geometry)).toBeGreaterThan(0);
+                expect(getSignedVolume(geometry)).toBeLessThanOrEqual(1 + 1e-9);
+            }
+        });
+    }
 });
