@@ -1,8 +1,12 @@
 # Voxel channel blocks — design (Three.js)
 
-> Status: **approved by the user, 2026-12-02.** Planning only; nothing built. Feasibility question answered: **yes, this is doable in
+> Status: **approved by the user, 2026-12-02.** Feasibility question answered: **yes, this is doable in
 > Three.js**, and no hand-authored mesh variants are needed. "Decided" items are the user's; "Call" items are
 > the brainstorming assistant's proposals, marked so they can be overruled.
+>
+> **Update 2026-12-04:** the standalone prototype exists, and the block geometry generator was built and changed course while
+> building. Gutters are now built as **cutouts plus troughs** (section 6, "Update 2026-12-04"), not as swept round rings.
+> The rest of this document is the original plan; where the two differ, the update note wins.
 
 ## 1. Intent
 
@@ -96,6 +100,33 @@ Generate block meshes lazily from the effective mask and cache them. Never hand-
   describing the channel sliced across (a half-circle for a gutter, a full circle for a tube). Results are cached
   per effective mask canonicalised under the 24 cube rotations. Plain cubes stay plain cubes. Instance or merge
   per chunk. Boolean CSG is not the foundation (see section 10); at most it is a reference to compare against.
+- **Update 2026-12-04, gutters as cutouts plus troughs (decided by the user, replaces the swept rings for gutters):**
+  the swept builder could do a single arm or a straight pair of opposite arms per face, but an L, a T or a plus
+  needed a crossing, and a face with arms that is also notched by another face's arms needed the groove and the
+  notch merged into one outline. Both were hard. The interior of a gutter only has to look decent, so it is
+  approximated, and that makes all of it simple:
+  - **Cutouts:** each face is the unit square minus the 2D shapes of its openings (polygon union and difference with
+    the `polygon-clipping` library). An arm is a slot of half-width `gutterRadius` from the face centre out past its exit
+    edge, a face with arms also gets the centre pit's disc, and an arm's exit face gets a notch at the shared edge.
+    Any combination of arms works, because the shapes may overlap freely.
+  - **Troughs:** the openings of a face, as one outline cut to the square, get a profile below them : a vertical wall
+    down to `troughWallFraction` of the depth, a slope in to a flat floor that is `troughInsetFraction` of the radius
+    narrower on each side, at the full depth (the radius). The floor is the outline pulled inward, so junctions need no
+    special case. The mesh is closed. An outline edge on the cube boundary has no wall; the notch on the exit face has
+    the same profile, so the seam to the next block matches.
+  - **Where two troughs meet at a cube edge** (both faces have an arm exiting through the other), each trough stops
+    where the other one's removed volume begins : the walls, slopes and floors meet along the diagonal through
+    the edge, like the bend of a pipe. This relies on both troughs having the same profile, which holds because every arm has
+    the same width.
+  - **Styles** (`style` option of `generateBlockGeometry`) : `"trough"` is the default and the main way, `"shell"` is
+    an open debug view (cutouts only), `"swept"` is the old round builder, kept but not expected to be used in the
+    future. Swept falls back to the trough for masks it cannot build.
+  - **Not built yet:** tubes and their openings, the edge-carve (concave corner) pieces, rounded convex-corner pieces,
+    and the neighbour-dependent effective mask in the renderer. The cross-section tessellation rule in "Seam hygiene"
+    now means the trough profile points, which must match at every port. A real round interior may come back as a close-up
+    level of detail tier that shares the trough's cross-section at the port, or never.
+  - **Level of detail idea, discussed:** far = flat shapes with no depth, mid = the trough, close = real round geometry.
+    All tiers must share the same cross-section at the cube edge to avoid seams.
 - **Shared radius (call):** every gutter and tube end uses the same cross-section at its port, so adjacent blocks'
   channels line up. Tube radius may be smaller than gutter radius if it looks better; both must match their
   neighbour's.
@@ -204,6 +235,12 @@ multiplayer. Stay in Three.js unless a physics engine, editor, or non-web target
    gameplay data model is still needed. Not recommended as the foundation.
 4. **Texture or normal-map trick.** Only as a distance fallback.
 5. **Hand-authored variants.** Rejected: the combinations number in the tens of millions.
+
+**Added 2026-12-04, approach 1b: cutouts plus troughs (chosen for gutters, replaces the swept rings there).** Faces
+are polygon differences, the gutter interior is a walled and sloped flat-floored trough. Exact openings for any
+combination of arms, closed meshes, small triangle counts, and corners where troughs meet are a plain miter. The cost
+is a gutter interior that is a rough polygon profile and not round. Considered along the way: a dark flat inset
+that fakes depth (no real depth, so rejected for close range), and a depth-map fallback for far distances (kept as an idea).
 
 ## 11. Open questions
 
