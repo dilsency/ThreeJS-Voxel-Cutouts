@@ -4,8 +4,18 @@
 
 export const FACE_NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-// filled in by plan Task 1
+// the 12 edges, each as the pair of faces that meet there (the lower face number first) : every pair of faces on different axes, in ascending order
 export const EDGES = [];
+for(let faceA = 0; faceA < 6; faceA++)
+{
+    for(let faceB = faceA + 1; faceB < 6; faceB++)
+    {
+        if(Math.floor(faceA / 2) !== Math.floor(faceB / 2))
+        {
+            EDGES.push([faceA, faceB]);
+        }
+    }
+}
 
 export function getOppositeFace(face)
 {
@@ -37,15 +47,20 @@ export function getArmTargetFace(face, arm)
     return 0;
 }
 
+// the arm on a face that leads toward another face : the inverse of getArmTargetFace
 export function getArmIndexFor(face, targetFace)
 {
-    console.error("[voxel-cutouts] not implemented: getArmIndexFor");
-    return 0;
+    for(let arm = 0; arm < 4; arm++)
+    {
+        if(getArmTargetFace(face, arm) === targetFace){return arm;}
+    }
+    return -1;
 }
 
 // order-insensitive
 export function getEdgeIndex(faceA, faceB)
 {
-    console.error("[voxel-cutouts] not implemented: getEdgeIndex");
-    return 0;
+    const low = Math.min(faceA, faceB);
+    const high = Math.max(faceA, faceB);
+    return EDGES.findIndex(([edgeA, edgeB]) => edgeA === low && edgeB === high);
 }

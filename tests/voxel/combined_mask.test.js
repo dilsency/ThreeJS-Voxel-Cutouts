@@ -1,7 +1,8 @@
 import {describe, it, expect} from "vitest";
 import {World} from "../../classes/voxel/world.js";
 import {computeCombinedMask} from "../../classes/voxel/combined_mask.js";
-import {getArmBitIndex, getMaskWithBit, hasBit} from "../../classes/voxel/mask.js";
+import {getArmBitIndex, getMaskWithBit, hasBit, getCarveBitIndex} from "../../classes/voxel/mask.js";
+import {FACE_NORMALS, getEdgeIndex, getArmIndexFor} from "../../classes/voxel/cube_topology.js";
 
 // faces : 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z
 const maskWithArms = (arms) => arms.reduce((mask, [face, arm]) => getMaskWithBit(mask, getArmBitIndex(face, arm), true), 0n);
@@ -133,5 +134,108 @@ describe("computeCombinedMask, covered faces", () =>
             world.setBlock(dx, dy, dz, 1);
         }
         expect(computeCombinedMask(world, 0, 0, 0)).toBe(tubes);
+    });
+});
+
+describe("computeCombinedMask, concave carve bit", () =>
+{
+    // the corner block G at (0, 0, 1) ; the floor block X at (0, 0, 0) below it along Z, the wall block F at (0, 1, 1) above it along Y ; the cell (0, 1, 0) is air
+    // the edge line between the four cells is the one G has between its +Y face (2) and its -Z face (5)
+    const carveBit = getCarveBitIndex(getEdgeIndex(2, 5));
+
+    function createCorner()
+    {
+        const world = new World();
+        world.setBlock(0, 0, 1, 1);
+        // floor X : an arm on its +Y face (2) pointing +Z, which is face 4
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, maskWithArms([[2, getArmIndexFor(2, 4)]]));
+        // wall F : an arm on its -Z face (5) pointing -Y, which is face 3
+        world.setBlock(0, 1, 1, 1);
+        world.setBaseMask(0, 1, 1, maskWithArms([[5, getArmIndexFor(5, 3)]]));
+        return world;
+    }
+
+    it("is set on the corner block when the floor and the wall both have an arm toward the edge and the diagonal cell is air", () =>
+    {
+        const world = createCorner();
+        const combined = computeCombinedMask(world, 0, 0, 1);
+        expect(hasBit(combined, carveBit)).toBe(true);
+        // the corner block has no gutters of its own
+        expect(combined >> 6n << 6n).toBe(1n << BigInt(carveBit));
+    });
+
+    it("is not set when the wall block has lost its arm", () =>
+    {
+        const world = createCorner();
+        world.setBaseMask(0, 1, 1, 0n);
+        expect(hasBit(computeCombinedMask(world, 0, 0, 1), carveBit)).toBe(false);
+    });
+
+    it("is not set when the floor block has lost its arm", () =>
+    {
+        const world = createCorner();
+        world.setBaseMask(0, 0, 0, 0n);
+        expect(hasBit(computeCombinedMask(world, 0, 0, 1), carveBit)).toBe(false);
+    });
+
+    it("is not set when the diagonal cell is solid, which makes it flat", () =>
+    {
+        const world = createCorner();
+        world.setBlock(0, 1, 0, 1);
+        expect(hasBit(computeCombinedMask(world, 0, 0, 1), carveBit)).toBe(false);
+    });
+
+    it("is not set on the base mask, only on the combined one", () =>
+    {
+        const world = createCorner();
+        expect(world.getBaseMask(0, 0, 1)).toBe(0n);
+        computeCombinedMask(world, 0, 0, 1);
+        expect(world.getBaseMask(0, 0, 1)).toBe(0n);
+    });
+
+    it("is not set for two blocks that only touch along an edge (a saddle), each with arms toward it", () =>
+    {
+        const world = new World();
+        // A at the origin and B at (0, 1, 1) share only the edge line along X
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, maskWithArms([[2, getArmIndexFor(2, 4)], [4, getArmIndexFor(4, 2)]]));
+        world.setBlock(0, 1, 1, 1);
+        world.setBaseMask(0, 1, 1, maskWithArms([[3, getArmIndexFor(3, 5)], [5, getArmIndexFor(5, 3)]]));
+        for(const [x, y, z] of [[0, 0, 0], [0, 1, 1]])
+        {
+            const combined = computeCombinedMask(world, x, y, z);
+            for(let edge = 0; edge < 12; edge++)
+            {
+                expect(hasBit(combined, getCarveBitIndex(edge))).toBe(false);
+            }
+        }
+    });
+
+    it("is found on the right edge of the corner block for every orientation of the corner", () =>
+    {
+        // three solid cells around an edge line : the corner block, a block along face f and a block along face g, the diagonal cell air
+        for(let faceF = 0; faceF < 6; faceF++)
+        {
+            for(let faceG = 0; faceG < 6; faceG++)
+            {
+                if(Math.floor(faceF / 2) === Math.floor(faceG / 2)){continue;}
+                const [fx, fy, fz] = FACE_NORMALS[faceF];
+                const [gx, gy, gz] = FACE_NORMALS[faceG];
+                const world = new World();
+                world.setBlock(0, 0, 0, 1);
+                world.setBlock(fx, fy, fz, 1);
+                world.setBlock(gx, gy, gz, 1);
+                // the block along f has an arm on its face g pointing -f, the block along g an arm on its face f pointing -g
+                world.setBaseMask(fx, fy, fz, maskWithArms([[faceG, getArmIndexFor(faceG, faceF ^ 1)]]));
+                world.setBaseMask(gx, gy, gz, maskWithArms([[faceF, getArmIndexFor(faceF, faceG ^ 1)]]));
+
+                const combined = computeCombinedMask(world, 0, 0, 0);
+                for(let edge = 0; edge < 12; edge++)
+                {
+                    expect(hasBit(combined, getCarveBitIndex(edge))).toBe(edge === getEdgeIndex(faceF, faceG));
+                }
+            }
+        }
     });
 });

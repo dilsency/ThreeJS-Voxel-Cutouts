@@ -121,8 +121,8 @@ Generate block meshes lazily from the combined mask and cache them. Never hand-a
   - **Styles** (`style` option of `generateBlockGeometry`) : `"trough"` is the default and the main way, `"shell"` is
     an open debug view (cutouts only), `"swept"` is the old round builder, kept but not expected to be used in the
     future. Swept falls back to the trough for masks it cannot build.
-  - **Not built yet:** tubes and their openings, the edge-carve (concave corner) pieces, rounded convex-corner pieces,
-    and the neighbour-dependent combined mask in the renderer. The cross-section tessellation rule in "Seam hygiene"
+  - **Not built yet:** tubes and their openings, the geometry of the edge-carve (concave corner) pieces, rounded convex-corner pieces,
+    and the convex lip rule of the combined mask. The covered-face rule and the concave carve bit (edge classification, plan Task 5) are done in the combined mask, which the renderer uses; nothing is drawn from the carve bits yet. The cross-section tessellation rule in "Seam hygiene"
     now means the trough profile points, which must match at every port. A real round interior may come back as a close-up
     level of detail tier that shares the trough's cross-section at the port, or never.
   - **Level of detail idea, discussed:** far = flat shapes with no depth, mid = the trough, close = real round geometry.

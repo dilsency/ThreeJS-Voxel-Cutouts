@@ -23,8 +23,7 @@ export function getArmBitIndex(face, arm)
 
 export function getCarveBitIndex(edge)
 {
-    console.error("[voxel-cutouts] not implemented: getCarveBitIndex");
-    return 0;
+    return 30 + edge;
 }
 
 export function hasBit(mask, bit)
