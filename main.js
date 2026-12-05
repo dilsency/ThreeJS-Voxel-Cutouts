@@ -140,6 +140,9 @@ function init()
         // the arm ends in half of the center pit, and exits through the -X face, which meets the first block's +X face where its pair of arms exits, so the two gutters line up
         world.setBlock(1, 0, 0, 1);
         world.setBaseMask(1, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
+
+        // a third block, a plain cube right above the first one
+        world.setBlock(0, 1, 0, 1);
     }
 
     //
@@ -170,7 +173,30 @@ function init()
             chunkRenderer.onBlockChanged(x, y, z);
             return mask;
         }
-        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock};
+
+        // gives every solid block of a chunk a random base mask, then redraws the chunk once
+        // armChance is the chance of each of the 24 arms of each block, 0.2 by default
+        function randomizeChunk(cx, cy, cz, armChance = 0.2)
+        {
+            const positions = [];
+            world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });
+            for(const [x, y, z] of positions)
+            {
+                world.setBaseMask(x, y, z, getRandomBaseMask(armChance));
+            }
+            chunkRenderer.rebuildChunk(cx, cy, cz);
+            return positions.length;
+        }
+        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk};
+
+        // TEMPORARY : the R key randomizes the masks of all blocks in chunk (0, 0, 0)
+        // it is ignored while a modifier is held, so that the browser's own shortcuts (Ctrl+R or Cmd+R reloads the page) still work, and when the key is held down
+        window.addEventListener("keydown", (event) =>
+        {
+            if(event.code !== "KeyR"){return;}
+            if(event.repeat || event.ctrlKey || event.metaKey || event.altKey){return;}
+            randomizeChunk(0, 0, 0);
+        });
     }
 
     //
