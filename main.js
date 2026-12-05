@@ -156,7 +156,9 @@ function init()
         // the solid surface is pushed back a little in depth, so the wireframe lines on top of it do not flicker
         // this only changes the depth test, never the vertex data ; it is only needed while the wireframe is shown
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-        chunkRenderer = new ChunkRenderer(scene, world, meshCache, material);
+        // the gutters (the walls, slopes and floors inside the cutouts) get their own color, to tell them from the cube faces
+        const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+        chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
         // both blocks live in chunk (0, 0, 0)
         chunkRenderer.rebuildChunk(0, 0, 0);
 
@@ -165,7 +167,7 @@ function init()
         // or : voxel.randomizeBlock(0, 0, 0) ; voxel.randomizeBlock(0, 0, 0, 0.5) for more arms ; voxel.randomizeBlock(0, 0, 0, 0) to clear them
         // randomizeBlock gives a solid block a random base mask (armChance is the chance of each of the 24 arms, 0.2 by default) and redraws it and its neighbours
         // it returns the new mask, or false when the block is air
-        function randomizeBlock(x, y, z, armChance = 0.2)
+        function randomizeBlock(x, y, z, armChance = 0.5)
         {
             if(!world.isSolid(x, y, z)){return false;}
             const mask = getRandomBaseMask(armChance);
@@ -176,7 +178,7 @@ function init()
 
         // gives every solid block of a chunk a random base mask, then redraws the chunk once
         // armChance is the chance of each of the 24 arms of each block, 0.2 by default
-        function randomizeChunk(cx, cy, cz, armChance = 0.2)
+        function randomizeChunk(cx, cy, cz, armChance = 0.5)
         {
             const positions = [];
             world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });

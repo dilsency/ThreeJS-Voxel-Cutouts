@@ -14,6 +14,7 @@ export class ChunkRenderer
     #world;
     #cache;
     #material;
+    #gutterMaterial;
     // "x,y,z" -> THREE.Mesh : one mesh per block with a base mask
     #blockMeshes = new Map();
     // "cx,cy,cz" -> Set of "x,y,z" : the blocks of that chunk that have a mesh of their own
@@ -27,12 +28,14 @@ export class ChunkRenderer
     // #endregion privates
 
     // #region construct
-    constructor(scene, world, cache, material)
+    // material is for the cube faces, gutterMaterial (the same one when left out) for the walls, slopes and floors of the gutters
+    constructor(scene, world, cache, material, gutterMaterial = material)
     {
         this.#scene = scene;
         this.#world = world;
         this.#cache = cache;
         this.#material = material;
+        this.#gutterMaterial = gutterMaterial;
     }
     // #endregion construct
 
@@ -117,7 +120,7 @@ export class ChunkRenderer
     #addBlockMesh(x, y, z, mask, chunkKey)
     {
         const blockKey = x + "," + y + "," + z;
-        const mesh = new THREE.Mesh(generateBlockGeometry(mask), this.#material);
+        const mesh = new THREE.Mesh(generateBlockGeometry(mask), [this.#material, this.#gutterMaterial]);
         mesh.position.set(x, y, z);
         if(SHOW_WIREFRAME)
         {

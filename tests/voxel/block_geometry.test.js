@@ -1,6 +1,6 @@
 import {describe, it, expect, vi} from "vitest";
 import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
-import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
 import {createSeededRandom} from "./seeded_random.js";
 
 // #region helpers
@@ -650,4 +650,128 @@ describe("generateBlockGeometry with random base masks", () =>
             }
         });
     }
+});
+
+describe("generateBlockGeometry with trough : the carve bits (the concave corner)", () =>
+{
+    const options = {gutterRadius: 0.1, segments: 8, style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5};
+    const profiles = [
+        {name: "flat", troughWallFraction: 1, troughInsetFraction: 0},
+        {name: "sloped", troughWallFraction: 0.5, troughInsetFraction: 0.5},
+        {name: "pointed", troughWallFraction: 0, troughInsetFraction: 0.9},
+    ];
+    const carveMask = (...edges) => edges.reduce((mask, edge) => getMaskWithBit(mask, getCarveBitIndex(edge), true), 0n);
+
+    for(const profile of profiles)
+    {
+        it("is closed, with unit normals and the unit cube's bounds, for each of the 12 edges, " + profile.name + " profile", () =>
+        {
+            for(let edge = 0; edge < 12; edge++)
+            {
+                const geometry = generateBlockGeometry(carveMask(edge), {...options, ...profile});
+                for(const count of getEdgeUseCounts(geometry).values())
+                {
+                    expect(count).toBe(2);
+                }
+                // a small piece is taken out of the corner, and the mesh still faces outward
+                expect(getSignedVolume(geometry)).toBeLessThan(1);
+                expect(getSignedVolume(geometry)).toBeGreaterThan(0.99);
+                expectUnitCubeBounds(geometry);
+                expectUnitNormals(geometry);
+            }
+        });
+    }
+
+    it("is no longer a plain cube", () =>
+    {
+        expect(getTriangleCount(generateBlockGeometry(carveMask(0), options))).toBeGreaterThan(12);
+    });
+
+    it("takes the same volume out of every edge", () =>
+    {
+        const volumes = [];
+        for(let edge = 0; edge < 12; edge++)
+        {
+            volumes.push(getSignedVolume(generateBlockGeometry(carveMask(edge), options)));
+        }
+        for(const volume of volumes)
+        {
+            expect(volume).toBeCloseTo(volumes[0], 9);
+        }
+    });
+
+    it("cuts the pocket of a corner with a ramp : nothing lies below the plane that slants from the floor up to the wall", () =>
+    {
+        // edge 0 joins the +X and +Y faces, the crease is the line x = 0.5, y = 0.5 ; the ramp is the plane x + y = 0.9 (45 degrees over the radius)
+        const geometry = generateBlockGeometry(carveMask(0), options);
+        const position = geometry.getAttribute("position");
+        let onRamp = 0;
+        for(let i = 0; i < position.count; i++)
+        {
+            const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+            if(x > 0.39 && y > 0.39 && Math.abs(z) < 0.11)
+            {
+                expect(x + y).toBeGreaterThan(0.9 - 1e-6);
+                if(Math.abs(x + y - 0.9) < 1e-6){onRamp++;}
+            }
+        }
+        expect(onRamp).toBeGreaterThan(0);
+    });
+
+    it("keeps the box pocket when one of the corner's faces has an arm of its own, and stays closed", () =>
+    {
+        const mask = carveMask(0) | getMaskWithBit(0n, getArmBitIndex(2, 0), true);
+        const geometry = generateBlockGeometry(mask, options);
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    });
+
+    it("is closed for several carve edges at once, and together with arms", () =>
+    {
+        const armMask = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 1), true);
+        for(const mask of [carveMask(0, 1, 2, 3), carveMask(...Array.from({length: 12}, (_, edge) => edge)), armMask | carveMask(0, 5, 11)])
+        {
+            const geometry = generateBlockGeometry(mask, options);
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+            expectUnitCubeBounds(geometry);
+            expectUnitNormals(geometry);
+        }
+    });
+});
+
+describe("generateBlockGeometry groups : cube faces and gutter, for two materials", () =>
+{
+    const armMask = getMaskWithBit(0n, getArmBitIndex(4, 1), true);
+
+    it("covers every triangle exactly once, with the faces in group 0 and the troughs in group 1", () =>
+    {
+        const geometry = generateBlockGeometry(armMask, {style: "trough"});
+        expect(geometry.groups.length).toBe(2);
+        expect(geometry.groups[0]).toMatchObject({start: 0, materialIndex: 0});
+        expect(geometry.groups[1]).toMatchObject({materialIndex: 1});
+        expect(geometry.groups[0].start + geometry.groups[0].count).toBe(geometry.groups[1].start);
+        expect(geometry.groups[1].start + geometry.groups[1].count).toBe(geometry.index.count);
+        expect(geometry.groups[1].count).toBeGreaterThan(0);
+    });
+
+    it("puts only the cube faces in group 0 for a plain cube, the shell and the swept style", () =>
+    {
+        for(const [mask, style] of [[0n, "trough"], [armMask, "shell"], [armMask, "swept"]])
+        {
+            const geometry = generateBlockGeometry(mask, {style});
+            expect(geometry.groups.length).toBe(1);
+            expect(geometry.groups[0]).toMatchObject({start: 0, count: geometry.index.count, materialIndex: 0});
+        }
+    });
+
+    it("has groups for a carve-only mask too", () =>
+    {
+        const geometry = generateBlockGeometry(1n << 30n, {style: "trough"});
+        expect(geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1]);
+    });
 });

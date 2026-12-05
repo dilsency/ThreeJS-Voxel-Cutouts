@@ -249,3 +249,29 @@ describe("ChunkRenderer, covered faces", () =>
         expect(own[0].geometry.index.count / 3).toBeGreaterThan(12);
     });
 });
+
+describe("ChunkRenderer, gutter material", () =>
+{
+    it("draws a block's faces with the first material and its gutters with the second", () =>
+    {
+        const scene = new THREE.Scene();
+        const world = new World();
+        const faceMaterial = new THREE.MeshStandardMaterial();
+        const gutterMaterial = new THREE.MeshStandardMaterial();
+        const renderer = new ChunkRenderer(scene, world, null, faceMaterial, gutterMaterial);
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(4, 1));
+        renderer.rebuildChunk(0, 0, 0);
+        expect(getDrawn(scene).own[0].material).toEqual([faceMaterial, gutterMaterial]);
+    });
+
+    it("uses the one material for both when no gutter material is given", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(4, 1));
+        renderer.rebuildChunk(0, 0, 0);
+        const [first, second] = getDrawn(scene).own[0].material;
+        expect(first).toBe(second);
+    });
+});

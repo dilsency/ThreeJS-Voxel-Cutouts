@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import polygonClipping from "polygon-clipping";
-import {FACE_NORMALS, getArmDirection, getArmTargetFace} from "./cube_topology.js";
-import {getArmBitIndex, hasBit} from "./mask.js";
+import {FACE_NORMALS, EDGES, getArmDirection, getArmTargetFace, getArmIndexFor} from "./cube_topology.js";
+import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
 
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
 // a pit without arms has no state in the mask, so it is requested here instead
@@ -106,6 +106,8 @@ function createMeshBuilder()
         scratchPositionA.fromArray(positions, a * 3);
         scratchPositionB.fromArray(positions, b * 3);
         scratchPositionC.fromArray(positions, c * 3);
+        // a triangle with two corners at the same place (where mitred edges collapse into a line) draws nothing, and its edges would be counted twice ; a triangle with three collinear corners is kept, it closes a T-junction
+        if(scratchPositionA.distanceToSquared(scratchPositionB) < 1e-18 || scratchPositionB.distanceToSquared(scratchPositionC) < 1e-18 || scratchPositionA.distanceToSquared(scratchPositionC) < 1e-18){return;}
         scratchNormalSum.fromArray(normals, a * 3);
         scratchNormalSum.add(scratchNormalPart.fromArray(normals, b * 3));
         scratchNormalSum.add(scratchNormalPart.fromArray(normals, c * 3));
@@ -121,16 +123,28 @@ function createMeshBuilder()
         }
     }
 
+    // everything added from here on is gutter : the walls, slopes and floors of the troughs, drawn with the second material
+    // what was added before it (the cube faces) uses the first material
+    let gutterStart = null;
+    function markGutterStart()
+    {
+        gutterStart = indices.length;
+    }
+
     function toBufferGeometry()
     {
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
         geometry.setIndex(indices);
+        // group 0 : the cube faces (material 0), group 1 : the gutter (material 1) ; a mesh with an array of materials draws only what its groups cover
+        const faceEnd = gutterStart ?? indices.length;
+        if(faceEnd > 0){geometry.addGroup(0, faceEnd, 0);}
+        if(indices.length > faceEnd){geometry.addGroup(faceEnd, indices.length - faceEnd, 1);}
         return geometry;
     }
 
-    return {addVertex, addTriangle, toBufferGeometry};
+    return {addVertex, addTriangle, markGutterStart, toBufferGeometry};
 }
 
 function cross(a, b)
@@ -482,6 +496,123 @@ function addSingleArmFace(builder, face, arm, ring, radius)
 }
 // #endregion faces
 
+// #region ramps
+// the carve edges that get a ramp pocket : the ones whose two faces have no arm of their own
+// (with an arm on one of the faces, the carve slots join that arm's trough instead, see the slots in generateShellGeometry)
+function getRampEdges(mask)
+{
+    const hasOwnArm = (face) => [0, 1, 2, 3].some((arm) => hasBit(mask, getArmBitIndex(face, arm)));
+    const edges = new Set();
+    for(const [edge, [faceA, faceB]] of EDGES.entries())
+    {
+        if(hasBit(mask, getCarveBitIndex(edge)) && !hasOwnArm(faceA) && !hasOwnArm(faceB))
+        {
+            edges.add(edge);
+        }
+    }
+    return edges;
+}
+
+// the pocket of a concave corner, where the floor's trough turns up into the wall's trough
+// da and db are the depths below the two faces of the edge, so the crease is at (0, 0) and the pocket lies in the triangle da + db <= radius :
+// the ramp is the slanted plane da + db = radius, 45 degrees, from the floor trough's floor up to the wall trough's floor
+// the triangle is split by the mitre line da = db into two halves, each the continuation of one of the two troughs :
+// the half with da <= db continues the floor trough (it enters through the da = 0 side, its cross-section follows the depth db), the half with db <= da continues the wall trough (depth da)
+// so at both entrances the pocket has exactly the trough's trapezoid cross-section, which is also what the faces are cut with (the notch shapes, see the slots in generateShellGeometry)
+// the cross-section across the edge is the trough profile : half-width radius down to the wall depth, then narrowing to the floor's half-width
+// every vertex comes from the same formulas on both sides of a seam, so the mesh stays closed
+function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset)
+{
+    const getHalfWidth = (depth) => (radius - wallDepth > 1e-9 && depth > wallDepth) ? radius - floorInset * (depth - wallDepth) / (radius - wallDepth) : radius;
+    // the profile depths where a surface changes direction : the side walls break where the profile does, and the ramp spans the second half of the depths
+    // the middle is not a break of the walls : it only adds the apex of their triangle, no vertex on the cut face's straight edge, where a vertex would not be matched
+    const wallLevels = [0];
+    if(wallDepth > 1e-9 && wallDepth < radius - 1e-9){wallLevels.push(wallDepth);}
+    wallLevels.push(radius);
+    const rampLevels = [radius / 2];
+    if(wallDepth > radius / 2 + 1e-9 && wallDepth < radius - 1e-9){rampLevels.push(wallDepth);}
+    rampLevels.push(radius);
+    // how far a half triangle reaches in the other depth at a profile depth s : the triangle 0 <= t <= s, t + s <= radius
+    const getReach = (s) => Math.min(s, radius - s);
+
+    for(const edge of rampEdges)
+    {
+        const [faceA, faceB] = EDGES[edge];
+        const axisA = Math.floor(faceA / 2);
+        const axisB = Math.floor(faceB / 2);
+        const axisC = 3 - axisA - axisB;
+        const signA = FACE_NORMALS[faceA][axisA];
+        const signB = FACE_NORMALS[faceB][axisB];
+
+        for(const profileIsB of [true, false])
+        {
+            // s is the depth the profile follows (the larger one), t the other depth, z the position along the edge
+            // the half that continues the floor trough follows the depth below face B, the other one the depth below face A
+            const toPosition = (t, s, z) =>
+            {
+                const depthA = profileIsB ? t : s;
+                const depthB = profileIsB ? s : t;
+                const position = [0, 0, 0];
+                position[axisA] = signA * (0.5 - depthA);
+                position[axisB] = signB * (0.5 - depthB);
+                position[axisC] = z;
+                return position;
+            };
+            // a normal given in (t, s, z) turned into the world's axes ; moving deeper moves against the face's normal
+            const toNormal = (nt, ns, nz) =>
+            {
+                const length = Math.hypot(nt, ns, nz);
+                const normal = [0, 0, 0];
+                normal[axisA] = -signA * (profileIsB ? nt : ns) / length;
+                normal[axisB] = -signB * (profileIsB ? ns : nt) / length;
+                normal[axisC] = nz / length;
+                return normal;
+            };
+            // a flat convex polygon, as a fan
+            const addPolygon = (corners, normal) =>
+            {
+                const ids = corners.map(([t, s, z]) => builder.addVertex(toPosition(t, s, z), normal));
+                for(let i = 1; i < ids.length - 1; i++)
+                {
+                    builder.addTriangle(ids[0], ids[i], ids[i + 1]);
+                }
+            };
+
+            // the two side walls : the profile's wall or slope, over the strip of the triangle from profile depth s0 to s1
+            // a strip that contains the middle also has the triangle's apex as a corner, where the mitre line meets the ramp
+            for(let i = 0; i < wallLevels.length - 1; i++)
+            {
+                const s0 = wallLevels[i];
+                const s1 = wallLevels[i + 1];
+                const w0 = getHalfWidth(s0);
+                const w1 = getHalfWidth(s1);
+                const slope = (w1 - w0) / (s1 - s0);
+                for(const side of [1, -1])
+                {
+                    const corners = [[0, s0, side * w0], [getReach(s0), s0, side * w0]];
+                    if(s0 < radius / 2 - 1e-9 && s1 > radius / 2 + 1e-9)
+                    {
+                        corners.push([radius / 2, radius / 2, side * getHalfWidth(radius / 2)]);
+                    }
+                    corners.push([getReach(s1), s1, side * w1], [0, s1, side * w1]);
+                    addPolygon(corners, toNormal(0, slope, -side));
+                }
+            }
+
+            // the ramp itself, facing the crease : it only exists where the triangle's slanted side is, at profile depths from the middle on
+            for(let i = 0; i < rampLevels.length - 1; i++)
+            {
+                const s0 = rampLevels[i];
+                const s1 = rampLevels[i + 1];
+                const w0 = getHalfWidth(s0);
+                const w1 = getHalfWidth(s1);
+                addPolygon([[radius - s0, s0, -w0], [radius - s0, s0, w0], [radius - s1, s1, w1], [radius - s1, s1, -w1]], toNormal(-1, -1, 0));
+            }
+        }
+    }
+}
+// #endregion ramps
+
 // TEMPORARY test version, used by the skipInterior and trough options : the six faces with every opening cut out of them
 // with skipInterior nothing else is built, so the mesh is open ; with trough each opening also gets vertical walls and a flat floor (see the troughs region below)
 // it works for any arm data, including what generateBlockGeometry does not build yet
@@ -513,6 +644,8 @@ function generateShellGeometry(mask, settings)
     // shapesByFace holds everything cut out of a face ; openingsByFace only the slots and discs, which are the trough's outline (a notch belongs to the arm's own face)
     const shapesByFace = [[], [], [], [], [], []];
     const openingsByFace = [[], [], [], [], [], []];
+    // the inner end lines of the carve slots, per face : the coordinate k (0 for u, 1 for v) of the line and its value
+    const carveEndsByFace = [[], [], [], [], [], []];
     // the cross-section at a cube edge : the groove's half-circle, or with trough a rectangle as wide as the slot and as deep as the trough
     // the trough's profile : a vertical wall down to wallDepth, a slope in to the flat floor at the full depth (the radius), which is floorInset narrower on each side
     // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
@@ -522,33 +655,58 @@ function generateShellGeometry(mask, settings)
     const troughRing = [[radius, 0], [radius, -wallDepth], [radius - floorInset, -radius], [-(radius - floorInset), -radius], [-radius, -wallDepth], [-radius, 0]]
         .filter((point, index, points) => index === 0 || Math.hypot(point[0] - points[index - 1][0], point[1] - points[index - 1][1]) > 1e-9);
     const notchRing = settings.style === "trough" ? troughRing : ring;
+    // the carve edges that get a ramp : the trough style, when neither of the edge's two faces has an arm of its own (see getRampEdges)
+    const rampEdges = settings.style === "trough" ? getRampEdges(mask) : new Set();
     for(let face = 0; face < 6; face++)
     {
         const axis = Math.floor(face / 2);
         const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
 
-        let hasArm = false;
+        // the arms of this face, as slots : a real arm runs from the center, a carve (the concave corner, see below) is a short slot that reaches radius in from the edge, which makes its pocket the radius by radius square where the two gutters meet
+        const slots = [];
         for(let arm = 0; arm < 4; arm++)
         {
-            if(!hasBit(mask, getArmBitIndex(face, arm)))
+            if(hasBit(mask, getArmBitIndex(face, arm)))
             {
-                continue;
+                slots.push({arm: arm, start: 0, carve: false});
             }
-            hasArm = true;
+        }
+        const hasArm = slots.length > 0;
+        for(const [edge, [faceA, faceB]] of EDGES.entries())
+        {
+            // a carve bit on the edge of faces A and B acts as a short arm on A toward B and a short arm on B toward A : each notches the other face, and where they meet the two troughs are mitred
+            // a ramp edge (see getRampEdges) only cuts the faces here, its pocket is built by the ramp code in the troughs region
+            if(!hasBit(mask, getCarveBitIndex(edge))){continue;}
+            const isRamp = rampEdges.has(edge);
+            if(face === faceA){slots.push({arm: getArmIndexFor(face, faceB), start: 0.5 - radius, carve: true, isRamp: isRamp});}
+            if(face === faceB){slots.push({arm: getArmIndexFor(face, faceA), start: 0.5 - radius, carve: true, isRamp: isRamp});}
+        }
+        for(const {arm, start, carve, isRamp} of slots)
+        {
             const {n, d, w} = getArmLocalAxes(face, arm);
 
-            // the slot, from the center out past the exit edge
+            // the slot, from its start (the center, for a real arm) out past the exit edge
             const direction = [d[axisU], d[axisV]];
             const side = [-direction[1], direction[0]];
             const length = 0.5 + margin;
             const slot = [
-                [side[0] * radius, side[1] * radius],
+                [direction[0] * start + side[0] * radius, direction[1] * start + side[1] * radius],
                 [direction[0] * length + side[0] * radius, direction[1] * length + side[1] * radius],
                 [direction[0] * length - side[0] * radius, direction[1] * length - side[1] * radius],
-                [-side[0] * radius, -side[1] * radius],
+                [direction[0] * start - side[0] * radius, direction[1] * start - side[1] * radius],
             ];
-            shapesByFace[face].push(slot);
-            openingsByFace[face].push(slot);
+            // a ramp edge cuts no slot of its own : the face is cut by the other face's notch, which has the trough's trapezoid cross-section, the same the ramp pocket has at that entrance
+            if(!isRamp)
+            {
+                shapesByFace[face].push(slot);
+                openingsByFace[face].push(slot);
+            }
+            // the inner end of a carve slot is a plain vertical wall : the mitred floor meets it in a line, so it is not pulled in
+            if(carve && !isRamp)
+            {
+                const k = direction[0] !== 0 ? 0 : 1;
+                carveEndsByFace[face].push({k: k, value: direction[k] * start});
+            }
 
             // the notch on the exit face : the ring along the shared edge, closed outside the square
             // a ring point is described like in addNotchedFace : w * across + n * (0.5 + depth), read in the exit face's (u, v) plane
@@ -619,13 +777,25 @@ function generateShellGeometry(mask, settings)
     // #endregion the faces
 
     // #region the troughs
+    builder.markGutterStart();
     // each face's openings, as one outline cut to the square, get a flat floor and vertical walls, down to the radius
     // an outline edge that lies along the cube's boundary has no wall : that is where the trough opens into the next block, and the notch there has the same rectangle
     // the outline comes from the same union as the faces, so any combination of arms works without special cases
     if(settings.style === "trough")
     {
+        addRampPockets(builder, rampEdges, radius, wallDepth, floorInset);
+
         // armsMeet[a][b] : face a has an arm that exits through face b, and face b has an arm that exits through face a, so their troughs both reach the edge they share
         const armsExitTo = [0, 1, 2, 3, 4, 5].map((face) => [0, 1, 2, 3].filter((arm) => hasBit(mask, getArmBitIndex(face, arm))).map((arm) => getArmTargetFace(face, arm)));
+        // a carve bit counts as a short arm on each of its two faces toward the other
+        for(const [edge, [faceA, faceB]] of EDGES.entries())
+        {
+            if(hasBit(mask, getCarveBitIndex(edge)) && !rampEdges.has(edge))
+            {
+                armsExitTo[faceA].push(faceB);
+                armsExitTo[faceB].push(faceA);
+            }
+        }
         const armsMeet = [0, 1, 2, 3, 4, 5].map((a) => [0, 1, 2, 3, 4, 5].map((b) => armsExitTo[a].includes(b) && armsExitTo[b].includes(a)));
 
         for(let face = 0; face < 6; face++)
@@ -690,6 +860,7 @@ function generateShellGeometry(mask, settings)
                     // the opening lies to the left of a counter-clockwise outer ring and of a clockwise hole ring ; the other way round it lies to the right
                     const flip = (ringIndex === 0) !== (area > 0);
 
+                    const qk = (i, k) => points[(i + 1) % points.length][k];
                     const edges = points.map(([pu, pv], i) =>
                     {
                         const [qu, qv] = points[(i + 1) % points.length];
@@ -697,7 +868,8 @@ function generateShellGeometry(mask, settings)
                         const onBoundaryU = Math.abs(Math.abs(pu) - 0.5) < 1e-9 && Math.abs(pu - qu) < 1e-9;
                         const onBoundaryV = Math.abs(Math.abs(pv) - 0.5) < 1e-9 && Math.abs(pv - qv) < 1e-9;
                         const inward = length < 1e-12 ? [0, 0] : (flip ? [(qv - pv) / length, -(qu - pu) / length] : [-(qv - pv) / length, (qu - pu) / length]);
-                        return {skip: length < 1e-12 || onBoundaryU || onBoundaryV, inward: inward, inset: (onBoundaryU || onBoundaryV) ? 0 : floorInset};
+                        const onCarveEnd = carveEndsByFace[face].some(({k, value}) => Math.abs(points[i][k] - value) < 1e-9 && Math.abs(qk(i, k) - value) < 1e-9);
+                        return {skip: length < 1e-12 || onBoundaryU || onBoundaryV, inward: inward, inset: (onBoundaryU || onBoundaryV || onCarveEnd) ? 0 : floorInset};
                     });
 
                     // each corner moves to where its two edges' pulled-in lines meet ; with parallel edges it moves straight in
