@@ -9,7 +9,8 @@ import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5 };
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 2 };
+// rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (an even number, at least 2 ; each half gets half of them)
 // the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
 
 // the ring of 2D points describing a channel sliced across
@@ -515,25 +516,46 @@ function getRampEdges(mask)
 
 // the pocket of a concave corner, where the floor's trough turns up into the wall's trough
 // da and db are the depths below the two faces of the edge, so the crease is at (0, 0) and the pocket lies in the triangle da + db <= radius :
-// the ramp is the slanted plane da + db = radius, 45 degrees, from the floor trough's floor up to the wall trough's floor
-// the triangle is split by the mitre line da = db into two halves, each the continuation of one of the two troughs :
+// the ramp is a quarter circle around the crease, radius = the gutter radius, from the floor trough's floor up to the wall trough's floor, drawn as a polyline of rampSegments flat faces (each at its own angle, so it reads as a curve)
+// the region is split by the mitre line da = db into two halves, each the continuation of one of the two troughs :
 // the half with da <= db continues the floor trough (it enters through the da = 0 side, its cross-section follows the depth db), the half with db <= da continues the wall trough (depth da)
 // so at both entrances the pocket has exactly the trough's trapezoid cross-section, which is also what the faces are cut with (the notch shapes, see the slots in generateShellGeometry)
 // the cross-section across the edge is the trough profile : half-width radius down to the wall depth, then narrowing to the floor's half-width
 // every vertex comes from the same formulas on both sides of a seam, so the mesh stays closed
-function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset)
+function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampSegments = 2)
 {
     const getHalfWidth = (depth) => (radius - wallDepth > 1e-9 && depth > wallDepth) ? radius - floorInset * (depth - wallDepth) / (radius - wallDepth) : radius;
-    // the profile depths where a surface changes direction : the side walls break where the profile does, and the ramp spans the second half of the depths
-    // the middle is not a break of the walls : it only adds the apex of their triangle, no vertex on the cut face's straight edge, where a vertex would not be matched
+    // the profile depths where a surface changes direction : the side walls break where the profile does
+    // (levels in between, from the ramp's corners, are only added away from the cut face's straight edge, where a vertex would not be matched)
     const wallLevels = [0];
     if(wallDepth > 1e-9 && wallDepth < radius - 1e-9){wallLevels.push(wallDepth);}
     wallLevels.push(radius);
-    const rampLevels = [radius / 2];
-    if(wallDepth > radius / 2 + 1e-9 && wallDepth < radius - 1e-9){rampLevels.push(wallDepth);}
-    rampLevels.push(radius);
-    // how far a half triangle reaches in the other depth at a profile depth s : the triangle 0 <= t <= s, t + s <= radius
-    const getReach = (s) => Math.min(s, radius - s);
+
+    // the ramp's polyline, in one half's (t, s) coordinates : points on the circle of the gutter radius around the crease, from the mitre line (t = s) to the entrance (t = 0, s = radius)
+    // rampPoints[0] is on the mitre line, the last one is at the entrance ; s grows along the list
+    const halfSegments = Math.max(1, Math.round(rampSegments / 2));
+    const rampPoints = [];
+    for(let i = 0; i <= halfSegments; i++)
+    {
+        const angle = Math.PI / 4 + (Math.PI / 4) * i / halfSegments;
+        rampPoints.push(i === 0 ? [radius * Math.SQRT1_2, radius * Math.SQRT1_2] : (i === halfSegments ? [0, radius] : [radius * Math.cos(angle), radius * Math.sin(angle)]));
+    }
+    const mitreDepth = rampPoints[0][1];
+    // where the ramp is, at a profile depth s (at least the mitre's) : the t along the polyline
+    const getRampT = (s) =>
+    {
+        for(let i = 0; i < rampPoints.length - 1; i++)
+        {
+            const [ta, sa] = rampPoints[i];
+            const [tb, sb] = rampPoints[i + 1];
+            if(s <= sb + 1e-12){return ta + (tb - ta) * (s - sa) / (sb - sa);}
+        }
+        return 0;
+    };
+    // how far a half reaches in the other depth at a profile depth s : up the mitre line to the polyline, then back along it
+    const getReach = (s) => (s <= mitreDepth ? s : getRampT(s));
+    // the corners of the half's outline strictly between two profile depths
+    const getBreaks = (s0, s1) => rampPoints.filter(([t, s]) => s > s0 + 1e-9 && s < s1 - 1e-9);
 
     for(const edge of rampEdges)
     {
@@ -579,7 +601,7 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset)
             };
 
             // the two side walls : the profile's wall or slope, over the strip of the triangle from profile depth s0 to s1
-            // a strip that contains the middle also has the triangle's apex as a corner, where the mitre line meets the ramp
+            // a strip that contains corners of the ramp's polyline also has them as corners
             for(let i = 0; i < wallLevels.length - 1; i++)
             {
                 const s0 = wallLevels[i];
@@ -590,23 +612,33 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset)
                 for(const side of [1, -1])
                 {
                     const corners = [[0, s0, side * w0], [getReach(s0), s0, side * w0]];
-                    if(s0 < radius / 2 - 1e-9 && s1 > radius / 2 + 1e-9)
+                    for(const [t, s] of getBreaks(s0, s1))
                     {
-                        corners.push([radius / 2, radius / 2, side * getHalfWidth(radius / 2)]);
+                        corners.push([t, s, side * getHalfWidth(s)]);
                     }
                     corners.push([getReach(s1), s1, side * w1], [0, s1, side * w1]);
                     addPolygon(corners, toNormal(0, slope, -side));
                 }
             }
 
-            // the ramp itself, facing the crease : it only exists where the triangle's slanted side is, at profile depths from the middle on
-            for(let i = 0; i < rampLevels.length - 1; i++)
+            // the ramp itself, facing the crease : one flat face for each piece of the polyline, from the mitre line out to the entrance
+            // a piece that crosses the profile's wall depth gets a corner there on both sides, matching the side walls
+            for(let i = 0; i < rampPoints.length - 1; i++)
             {
-                const s0 = rampLevels[i];
-                const s1 = rampLevels[i + 1];
-                const w0 = getHalfWidth(s0);
-                const w1 = getHalfWidth(s1);
-                addPolygon([[radius - s0, s0, -w0], [radius - s0, s0, w0], [radius - s1, s1, w1], [radius - s1, s1, -w1]], toNormal(-1, -1, 0));
+                const [ta, sa] = rampPoints[i];
+                const [tb, sb] = rampPoints[i + 1];
+                const levels = [sa];
+                if(wallDepth > sa + 1e-9 && wallDepth < sb - 1e-9){levels.push(wallDepth);}
+                levels.push(sb);
+                const corners = [];
+                for(const side of [1, -1])
+                {
+                    for(const s of (side === 1 ? levels : [...levels].reverse()))
+                    {
+                        corners.push([s === sa ? ta : (s === sb ? tb : getRampT(s)), s, side * getHalfWidth(s)]);
+                    }
+                }
+                addPolygon(corners, toNormal(-(sb - sa), tb - ta, 0));
             }
         }
     }
@@ -783,7 +815,7 @@ function generateShellGeometry(mask, settings)
     // the outline comes from the same union as the faces, so any combination of arms works without special cases
     if(settings.style === "trough")
     {
-        addRampPockets(builder, rampEdges, radius, wallDepth, floorInset);
+        addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, settings.rampSegments);
 
         // armsMeet[a][b] : face a has an arm that exits through face b, and face b has an arm that exits through face a, so their troughs both reach the edge they share
         const armsExitTo = [0, 1, 2, 3, 4, 5].map((face) => [0, 1, 2, 3].filter((arm) => hasBit(mask, getArmBitIndex(face, arm))).map((arm) => getArmTargetFace(face, arm)));

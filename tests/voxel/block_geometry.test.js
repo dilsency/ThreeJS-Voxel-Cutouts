@@ -700,22 +700,43 @@ describe("generateBlockGeometry with trough : the carve bits (the concave corner
         }
     });
 
-    it("cuts the pocket of a corner with a ramp : nothing lies below the plane that slants from the floor up to the wall", () =>
+    it("cuts the pocket of a corner with a curved ramp : nothing lies farther from the crease than the gutter radius, and the ramp has faces at different angles", () =>
     {
-        // edge 0 joins the +X and +Y faces, the crease is the line x = 0.5, y = 0.5 ; the ramp is the plane x + y = 0.9 (45 degrees over the radius)
+        // edge 0 joins the +X and +Y faces, the crease is the line x = 0.5, y = 0.5 ; the ramp is a quarter circle of the gutter radius around it
         const geometry = generateBlockGeometry(carveMask(0), options);
         const position = geometry.getAttribute("position");
+        const normal = geometry.getAttribute("normal");
         let onRamp = 0;
+        const rampNormals = new Set();
         for(let i = 0; i < position.count; i++)
         {
             const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-            if(x > 0.39 && y > 0.39 && Math.abs(z) < 0.11)
+            if(x > 0.39 && y > 0.39 && x < 0.5 + 1e-6 && y < 0.5 + 1e-6 && Math.abs(z) < 0.11)
             {
-                expect(x + y).toBeGreaterThan(0.9 - 1e-6);
-                if(Math.abs(x + y - 0.9) < 1e-6){onRamp++;}
+                const distance = Math.hypot(0.5 - x, 0.5 - y);
+                expect(distance).toBeLessThan(0.1 + 1e-6);
+                if(Math.abs(distance - 0.1) < 1e-6)
+                {
+                    onRamp++;
+                    const [nx, ny, nz] = [normal.getX(i), normal.getY(i), normal.getZ(i)];
+                    if(nx > 0.01 && ny > 0.01 && Math.abs(nz) < 1e-6){rampNormals.add(`${nx.toFixed(4)},${ny.toFixed(4)}`);}
+                }
             }
         }
         expect(onRamp).toBeGreaterThan(0);
+        expect(rampNormals.size).toBeGreaterThanOrEqual(2);
+    });
+
+    it("gives the ramp as many faces as asked, and stays closed", () =>
+    {
+        for(const rampSegments of [2, 4, 6])
+        {
+            const geometry = generateBlockGeometry(carveMask(0), {...options, rampSegments});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
     });
 
     it("keeps the box pocket when one of the corner's faces has an arm of its own, and stays closed", () =>
