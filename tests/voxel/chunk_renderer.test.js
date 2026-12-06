@@ -4,6 +4,7 @@ import {World} from "../../classes/voxel/world.js";
 import {ChunkRenderer} from "../../classes/voxel/chunk_renderer.js";
 import {MeshCache} from "../../classes/voxel/mesh_cache.js";
 import {getArmBitIndex, getMaskWithBit} from "../../classes/voxel/mask.js";
+import {EDGES} from "../../classes/voxel/cube_topology.js";
 import {canonicalize, rotateMask, rotationMatrix} from "../../classes/voxel/rotations.js";
 
 const armMask = (face, arm) => getMaskWithBit(0n, getArmBitIndex(face, arm), true);
@@ -346,39 +347,70 @@ describe("ChunkRenderer, gutter material", () =>
 
 describe("ChunkRenderer with rounded edges", () =>
 {
-    it("draws a block that asks for a rounded edge as its own mesh, and takes it back into the instances when a neighbour undoes the rounding", () =>
+    it("draws a block that asks for a rounded edge as an instance of its shape, and takes it back into the plain cubes when a neighbour undoes the rounding", () =>
     {
         const {scene, world, cache, renderer} = createSetup();
         world.setBlock(0, 0, 0, 1);
         world.setRoundedEdges(0, 0, 0, 1 << 4);
         renderer.rebuildChunk(0, 0, 0);
-        expect(getDrawn(scene, cache).own.length).toBe(1);
+        expect(getDrawn(scene, cache).shapedBlockCount).toBe(1);
         expect(getDrawn(scene, cache).plainCubeCount).toBe(0);
 
         // a block above covers the +Y face of the rounded edge
         world.setBlock(0, 1, 0, 1);
         renderer.onBlockChanged(0, 1, 0);
-        expect(getDrawn(scene, cache).own.length).toBe(0);
+        expect(getDrawn(scene, cache).shapedBlockCount).toBe(0);
         expect(getDrawn(scene, cache).plainCubeCount).toBe(2);
 
         // and removing it brings the rounding back
         world.setBlock(0, 1, 0, 0);
         renderer.onBlockChanged(0, 1, 0);
-        expect(getDrawn(scene, cache).own.length).toBe(1);
+        expect(getDrawn(scene, cache).shapedBlockCount).toBe(1);
         expect(getDrawn(scene, cache).plainCubeCount).toBe(0);
     });
 
-    it("frees the geometry of a rounded block when it is redrawn, because the block owns it", () =>
+    it("shares one mesh and one geometry between blocks whose rounded edges are rotations of each other", () =>
+    {
+        const {scene, world, cache, renderer} = createSetup();
+        // the upper x- edge (faces 1 and 2, edge 4) and the upper z+ edge (faces 2 and 4, edge 7)
+        const upperXMinus = EDGES.findIndex(([a, b]) => a === 1 && b === 2);
+        const upperZPlus = EDGES.findIndex(([a, b]) => a === 2 && b === 4);
+        world.setBlock(0, 0, 0, 1);
+        world.setRoundedEdges(0, 0, 0, 1 << upperXMinus);
+        world.setBlock(3, 0, 0, 1);
+        world.setRoundedEdges(3, 0, 0, 1 << upperZPlus);
+        renderer.rebuildChunk(0, 0, 0);
+        const drawn = getDrawn(scene, cache);
+        expect(drawn.shapes.length).toBe(1);
+        expect(drawn.shapes[0].count).toBe(2);
+        expect(cache.size).toBe(1);
+    });
+
+    it("does not free the geometry of a rounded block when it is redrawn, because the cache owns it", () =>
     {
         const {scene, world, cache, renderer} = createSetup();
         world.setBlock(0, 0, 0, 1);
         world.setRoundedEdges(0, 0, 0, 1 << 4);
         renderer.rebuildChunk(0, 0, 0);
-        const geometry = getDrawn(scene, cache).own[0].geometry;
+        const geometry = getDrawn(scene, cache).shapes[0].geometry;
         let disposed = false;
         geometry.addEventListener("dispose", () => { disposed = true; });
         renderer.rebuildChunk(0, 0, 0);
-        expect(disposed).toBe(true);
+        expect(disposed).toBe(false);
+        expect(getDrawn(scene, cache).shapes[0].geometry).toBe(geometry);
+    });
+
+    it("keeps the rounded edges of a block with arms and the same arms without the rounding as two shapes", () =>
+    {
+        const {scene, world, cache, renderer} = createSetup();
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, armMask(4, 1));
+        world.setBlock(3, 0, 0, 1);
+        world.setBaseMask(3, 0, 0, armMask(4, 1));
+        world.setRoundedEdges(3, 0, 0, 1 << 4);
+        renderer.rebuildChunk(0, 0, 0);
+        expect(getDrawn(scene, cache).shapes.length).toBe(2);
+        expect(cache.size).toBe(2);
     });
 });
 

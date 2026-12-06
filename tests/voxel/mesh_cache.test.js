@@ -1,7 +1,9 @@
 import {describe, it, expect} from "vitest";
 import * as THREE from "three";
 import {MeshCache} from "../../classes/voxel/mesh_cache.js";
-import {canonicalize, rotateMask, ROTATION_COUNT} from "../../classes/voxel/rotations.js";
+import {canonicalize, rotateMask, rotationMatrix, ROTATION_COUNT} from "../../classes/voxel/rotations.js";
+import {EDGES} from "../../classes/voxel/cube_topology.js";
+import {getRoundedEdgeList, getMaskWithoutRoundedEdgeBits} from "../../classes/voxel/rounded_edges.js";
 import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
 import {generateBlockGeometry} from "../../classes/voxel/block_geometry.js";
 import {createSeededRandom} from "./seeded_random.js";
@@ -106,5 +108,80 @@ describe("MeshCache", () =>
         const cache = new MeshCache();
         const {geometry} = cache.get(oneArm);
         expect(geometry.index.count).toBe(generateBlockGeometry(canonicalize(oneArm).key).index.count);
+    });
+});
+
+describe("MeshCache with rounded edges", () =>
+{
+    const upperXMinus = EDGES.findIndex(([a, b]) => a === 1 && b === 2);
+    const upperZPlus = EDGES.findIndex(([a, b]) => a === 2 && b === 4);
+
+    it("returns a geometry for a block with only a rounded edge, not the plain cube, and generates it with the edge list", () =>
+    {
+        const calls = [];
+        const cache = new MeshCache((mask, roundedEdges) => { calls.push({mask, roundedEdges}); return new THREE.BufferGeometry(); });
+        const plain = cache.get(0n).geometry;
+        const {geometry} = cache.get(0n, 1 << upperXMinus);
+        expect(geometry).not.toBe(plain);
+        expect(calls.length).toBe(1);
+        expect(calls[0].mask).toBe(0n);
+        expect(calls[0].roundedEdges.length).toBe(1);
+    });
+
+    it("shares one geometry between rounded edges that are rotations of each other, and not between different shapes", () =>
+    {
+        const calls = [];
+        const cache = new MeshCache(() => { calls.push(1); return new THREE.BufferGeometry(); });
+        const first = cache.get(0n, 1 << upperXMinus);
+        const second = cache.get(0n, 1 << upperZPlus);
+        expect(second.geometry).toBe(first.geometry);
+        expect(calls.length).toBe(1);
+        const both = cache.get(0n, (1 << upperXMinus) | (1 << upperZPlus));
+        expect(both.geometry).not.toBe(first.geometry);
+        expect(cache.size).toBe(2);
+    });
+
+    it("draws a cached geometry turned by its rotation the same as the geometry made for the block itself", () =>
+    {
+        // the positions, the area and the volume of a geometry, after a rotation matrix
+        const measure = (geometry, matrix) =>
+        {
+            const position = geometry.getAttribute("position");
+            const index = geometry.index.array;
+            const point = (i) =>
+            {
+                const v = [position.getX(i), position.getY(i), position.getZ(i)];
+                return [0, 1, 2].map((row) => matrix[row * 3] * v[0] + matrix[row * 3 + 1] * v[1] + matrix[row * 3 + 2] * v[2]);
+            };
+            const positions = new Set();
+            for(let i = 0; i < position.count; i++){positions.add(point(i).map((c) => (Math.round(c * 1e4) / 1e4 + 0).toFixed(4)).join(","));}
+            let area = 0;
+            let volume = 0;
+            for(let t = 0; t < index.length; t += 3)
+            {
+                const [a, b, c] = [point(index[t]), point(index[t + 1]), point(index[t + 2])];
+                const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                const w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                area += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2;
+                volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+            }
+            return {positions, area, volume};
+        };
+        const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+        const random = createSeededRandom(31);
+        const cache = new MeshCache();
+        for(let attempt = 0; attempt < 40; attempt++)
+        {
+            const edgeBits = attempt % 4 === 0 ? 0 : Math.floor(random() * 4096);
+            const edges = getRoundedEdgeList(edgeBits);
+            const mask = getMaskWithoutRoundedEdgeBits(getRandomBaseMask(0.15, random), edges);
+            if(mask === 0n && edgeBits === 0){continue;}
+            const {geometry, rotation} = cache.get(mask, edgeBits);
+            const direct = measure(generateBlockGeometry(mask, {roundedEdges: edges}), identity);
+            const turned = measure(geometry, rotationMatrix(rotation));
+            expect(turned.positions).toEqual(direct.positions);
+            expect(turned.area).toBeCloseTo(direct.area, 6);
+            expect(turned.volume).toBeCloseTo(direct.volume, 6);
+        }
     });
 });

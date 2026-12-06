@@ -118,8 +118,8 @@ rounded for aesthetic variety.
   full cube to walk on.
 - **Built so far:** the generator option `roundedEdges` (with `roundRadius`, default 0.2, and `roundSegments`,
   default 4), the world storage, the neighbour rule, the arm filter, and the renderer plumbing (a block with an
-  effective rounded edge gets its own mesh), and rounded edges that meet at a corner (below). **Not built:**
-  mesh caching and rotations for rounded blocks, and variants in general (colours, textures).
+  effective rounded edge gets its own mesh), rounded edges that meet at a corner (below), and the mesh cache and rotations for rounded blocks (below). **Not built:**
+  variants in general (colours, textures).
 
 ### How one rounded edge is built (call, discussed with the user)
 
@@ -132,6 +132,7 @@ Example: the edge shared by the +Y face and the -X face (the pair of faces 1 and
 - **Where it is stored:** the block variant holds a set of rounded edges, indexed like `EDGES`. It is passed to the generator as an extra input and is part of the mesh cache key, so a rounded and a plain block never share a mesh. With the rotation system, one canonical rounded edge could be rotated into the other positions instead of generating each.
 - **Interactions:** see the list above: arms that run into the edge are left out, a solid neighbour on either face undoes the rounding, and collision is unchanged (section 8b2).
 - **Edges that meet at a corner (built):** each strip is cut at the end by the other rounded edge, so that the two strips meet along a mitre line instead of both running to the end of the block. At a corner with two rounded edges, a strip stops where the other edge's rounding begins: the radius in from the end on the side of the face they share, all the way out on the other side. With three rounded edges at one corner, each strip stops at the nearer of the two others, so the three meet on three mitre lines at one point, a rounded corner without a sphere. No separate patch is needed, which keeps the mesh closed with no extra vertices: every mitre line runs from arc point to arc point of the same index on both strips.
+- **Cache and rotations (built):** a shape is the combined mask (42 bits) with the block's effective rounded edges (12 more bits, bit 42 + e for the edge `EDGES[e]`), in one number (`combineShape` and `splitShape` in `rotations.js`). The 24 rotations turn the edge bits the way they turn the carve bits, so a rounded edge on the upper x- edge and one on the upper z+ edge are the same shape, rotated. `MeshCache.get(mask, roundedEdgeBits)` generates one geometry per canonical shape, and `ChunkRenderer` draws every block, rounded or not, as an instance of its shape with the rotation that restores it. The key holds the *effective* edges, so a block whose rounding a neighbour undoes joins the instances of its plain shape. This rests on the generator being rotation-equivariant (the geometry of a mask equals the geometry of its key, turned): a test checks it for random shapes with arms and rounded edges.
 - **Even segment count:** the three-edge corner needs the middle of the arc to be a point, so the segment count is rounded up to an even number, at least 2 (1 becomes 2, 3 becomes 4). An odd count left holes at three-edge corners, found by checking every set of edges. Every set of 12 edges stays closed for 2, 4, 6 and 8 segments.
 
 ## 6. Geometry (call, except where noted)

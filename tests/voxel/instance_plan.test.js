@@ -74,3 +74,28 @@ describe("planChunkInstances", () =>
         expect(calls).toBe(0);
     });
 });
+
+describe("planChunkInstances with rounded edges", () =>
+{
+    it("gives a block with only a rounded edge a key that is not 0n, the same key for rotated edges", () =>
+    {
+        const world = new World();
+        world.setBlock(0, 0, 0, 1);
+        world.setRoundedEdges(0, 0, 0, 1 << 4);
+        world.setBlock(5, 0, 0, 1);
+        world.setRoundedEdges(5, 0, 0, 1 << 7);
+        const [first, second] = planChunkInstances(world, 0, 0, 0);
+        expect(first.key).not.toBe(0n);
+        expect(second.key).toBe(first.key);
+    });
+
+    it("uses the effective edges : a neighbour that undoes the rounding gives a plain entry", () =>
+    {
+        const world = new World();
+        world.setBlock(0, 0, 0, 1);
+        world.setRoundedEdges(0, 0, 0, 1 << 4);
+        world.setBlock(0, 1, 0, 1);
+        const entry = planChunkInstances(world, 0, 0, 0).find((candidate) => candidate.y === 0);
+        expect(entry).toEqual({x: 0, y: 0, z: 0, key: 0n, rotation: 0});
+    });
+});

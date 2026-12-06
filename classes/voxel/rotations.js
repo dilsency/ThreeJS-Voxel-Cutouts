@@ -1,11 +1,14 @@
 import {FACE_NORMALS, EDGES, getArmDirection, getEdgeIndex} from "./cube_topology.js";
 import {getArmBitIndex, getCarveBitIndex} from "./mask.js";
 
-// the 24 rotations of the cube (the signed axis permutations whose matrix has determinant 1), and what each does to the 42 bits of a mask
+// the 24 rotations of the cube (the signed axis permutations whose matrix has determinant 1), and what each does to the bits of a shape
+// a shape is the 42 bits of a combined mask, then 12 more bits for the block's rounded edges (bit 42 + e for the edge EDGES[e], see World.getRoundedEdges)
 // a rotation turns a face into another face, an arm into another arm, an edge into another edge ; the bits follow
 // rotation 0 is the identity ; the rest are in a fixed order, generated below
 export const ROTATION_COUNT = 24;
 const MASK_BITS = 42;
+export const ROUNDED_EDGE_SHIFT = 42n;
+const SHAPE_BITS = 54;
 
 // #region the matrices
 // row-major, 9 numbers : the image of the unit vector along axis j is sign[j] times the unit vector along axis permutation[j]
@@ -60,7 +63,7 @@ function getArmOf(face, direction)
 // for each rotation, the bit that each bit of the mask moves to
 const BIT_TARGETS = MATRICES.map((matrix) =>
 {
-    const targets = new Array(MASK_BITS);
+    const targets = new Array(SHAPE_BITS);
     const faceTargets = FACE_NORMALS.map((normal) => getFaceOf(multiply(matrix, normal)));
     // the tube bits 0-5 : the bit of a face (see mask.js)
     for(let face = 0; face < 6; face++)
@@ -78,18 +81,33 @@ const BIT_TARGETS = MATRICES.map((matrix) =>
     for(let edge = 0; edge < EDGES.length; edge++)
     {
         const [faceA, faceB] = EDGES[edge];
-        targets[getCarveBitIndex(edge)] = getCarveBitIndex(getEdgeIndex(faceTargets[faceA], faceTargets[faceB]));
+        const turnedEdge = getEdgeIndex(faceTargets[faceA], faceTargets[faceB]);
+        targets[getCarveBitIndex(edge)] = getCarveBitIndex(turnedEdge);
+        targets[MASK_BITS + edge] = MASK_BITS + turnedEdge;
     }
     return targets;
 });
 // #endregion the bit permutations
 
+// a combined mask and the block's rounded edges in one number : the mask in the low 42 bits, the 12 edge bits above
+export function combineShape(mask, roundedEdgeBits = 0)
+{
+    return mask | (BigInt(roundedEdgeBits) << ROUNDED_EDGE_SHIFT);
+}
+
+// the other way : {mask, roundedEdgeBits}
+export function splitShape(shape)
+{
+    return {mask: shape & ((1n << ROUNDED_EDGE_SHIFT) - 1n), roundedEdgeBits: Number(shape >> ROUNDED_EDGE_SHIFT)};
+}
+
 // the same cube turned : every set bit moves to the bit its rotation gives it ; rotation 0 is the identity
+// works on a shape too (see combineShape) : the rounded edges turn with the arms
 export function rotateMask(mask, rotation)
 {
     const targets = BIT_TARGETS[rotation];
     let result = 0n;
-    for(let bit = 0; bit < MASK_BITS; bit++)
+    for(let bit = 0; bit < SHAPE_BITS; bit++)
     {
         if((mask >> BigInt(bit)) & 1n){result |= 1n << BigInt(targets[bit]);}
     }

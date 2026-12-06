@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest";
-import {ROTATION_COUNT, rotateMask, canonicalize, rotationMatrix} from "../../classes/voxel/rotations.js";
+import {ROTATION_COUNT, rotateMask, canonicalize, rotationMatrix, combineShape, splitShape} from "../../classes/voxel/rotations.js";
 import {FACE_NORMALS, EDGES, getArmDirection, getArmIndexFor, getEdgeIndex} from "../../classes/voxel/cube_topology.js";
 import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
 import {createSeededRandom} from "./seeded_random.js";
@@ -165,5 +165,69 @@ describe("canonicalize", () =>
         for(let edge = 0; edge < EDGES.length; edge++){keys.add(canonicalize(1n << BigInt(getCarveBitIndex(edge))).key);}
         expect(keys.size).toBe(1);
         expect(canonicalize(0n)).toEqual({key: 0n, rotation: 0});
+    });
+});
+
+describe("rotations of a shape with rounded edges", () =>
+{
+    const upperXMinus = EDGES.findIndex(([a, b]) => a === 1 && b === 2);
+
+    it("splits what it combines", () =>
+    {
+        const mask = armAndCarve;
+        expect(splitShape(combineShape(mask, 0b101001))).toEqual({mask, roundedEdgeBits: 0b101001});
+        expect(combineShape(mask)).toBe(mask);
+    });
+
+    it("moves a rounded edge to the edge between the turned faces, as it does a carve bit", () =>
+    {
+        for(let rotation = 0; rotation < ROTATION_COUNT; rotation++)
+        {
+            const matrix = rotationMatrix(rotation);
+            const turnedFace = (face) => FACE_NORMALS.findIndex((normal) => normal.join(",") === multiply(matrix, FACE_NORMALS[face]).join(","));
+            for(let edge = 0; edge < EDGES.length; edge++)
+            {
+                const [faceA, faceB] = EDGES[edge];
+                const expected = getEdgeIndex(turnedFace(faceA), turnedFace(faceB));
+                const turned = rotateMask(combineShape(0n, 1 << edge), rotation);
+                expect(splitShape(turned)).toEqual({mask: 0n, roundedEdgeBits: 1 << expected});
+            }
+        }
+    });
+
+    it("gives the same key for all 24 rotations of a shape, and a rotation that restores it", () =>
+    {
+        const random = createSeededRandom(21);
+        for(let attempt = 0; attempt < 20; attempt++)
+        {
+            const shape = combineShape(getRandomBaseMask(0.2, random), Math.floor(random() * 4096));
+            const {key, rotation} = canonicalize(shape);
+            expect(rotateMask(key, rotation)).toBe(shape);
+            for(let turn = 0; turn < ROTATION_COUNT; turn++)
+            {
+                expect(canonicalize(rotateMask(shape, turn)).key).toBe(key);
+            }
+        }
+    });
+
+    it("finds 1 key for a single rounded edge in any of the 12 places, and it is not the key of a plain cube", () =>
+    {
+        const keys = new Set();
+        for(let edge = 0; edge < EDGES.length; edge++){keys.add(canonicalize(combineShape(0n, 1 << edge)).key);}
+        expect(keys.size).toBe(1);
+        expect(canonicalize(combineShape(0n, 1 << upperXMinus)).key).not.toBe(0n);
+    });
+
+    it("keeps the arms and the rounded edges together : an arm and an edge in a fixed relation stay in it", () =>
+    {
+        // the arm on the +Y face toward -X exits through the edge between +Y and -X : with that edge rounded too, every rotation keeps the arm on the rounded edge
+        const arm = getArmBitIndex(2, getArmIndexFor(2, 1));
+        const shape = combineShape(getMaskWithBit(0n, arm, true), 1 << upperXMinus);
+        const keys = new Set();
+        for(let rotation = 0; rotation < ROTATION_COUNT; rotation++){keys.add(canonicalize(rotateMask(shape, rotation)).key);}
+        expect(keys.size).toBe(1);
+        // the same arm with a different rounded edge is another shape
+        const other = combineShape(getMaskWithBit(0n, arm, true), 1 << EDGES.findIndex(([a, b]) => a === 0 && b === 3));
+        expect(canonicalize(other).key).not.toBe(canonicalize(shape).key);
     });
 });

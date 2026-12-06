@@ -1,10 +1,8 @@
 import * as THREE from "three";
-import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./block_geometry.js";
+import {DEFAULT_GEOMETRY_OPTIONS} from "./block_geometry.js";
 import {affectedBlocks} from "./affected_neighbours.js";
-import {computeCombinedMask} from "./combined_mask.js";
-import {computeRoundedEdges} from "./rounded_edges.js";
 import {planChunkInstances} from "./instance_plan.js";
-import {rotationMatrix} from "./rotations.js";
+import {rotationMatrix, splitShape} from "./rotations.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
@@ -20,7 +18,7 @@ export class ChunkRenderer
     #gutterMaterial;
     #rampMaterial;
     // "cx,cy,cz" -> THREE.Object3D[] : everything drawn for that chunk
-    // one InstancedMesh per distinct shape (the plain cubes are the shape 0n), plus a mesh of its own for each block with an effective rounded edge
+    // one InstancedMesh per distinct shape, the plain cubes being the shape 0n
     #chunkObjects = new Map();
     #wireMaterial = new THREE.MeshBasicMaterial({color: 0x000000, wireframe: true});
     // #endregion privates
@@ -50,8 +48,8 @@ export class ChunkRenderer
 
     // #region minimal real body
     // draws every solid block of the chunk
-    // each block is drawn from its combined mask (its base mask, minus the arms on faces that a solid neighbour covers), as the cached geometry of the mask's shape turned by the rotation that restores the mask
-    // the blocks of one shape are one InstancedMesh ; blocks with an effective rounded edge are not cached yet (the key does not hold the edges), so each has a mesh of its own
+    // each block is drawn from its shape (its combined mask, which is its base mask minus the arms on faces that a solid neighbour covers, and its effective rounded edges), as the cached geometry of that shape turned by the rotation that restores it
+    // the blocks of one shape are one InstancedMesh
     rebuildChunk(cx, cy, cz)
     {
         const chunkKey = cx + "," + cy + "," + cz;
@@ -62,12 +60,6 @@ export class ChunkRenderer
         const byShape = new Map();
         for(const entry of planChunkInstances(this.#world, cx, cy, cz))
         {
-            const roundedEdges = computeRoundedEdges(this.#world, entry.x, entry.y, entry.z);
-            if(roundedEdges.length > 0)
-            {
-                objects.push(this.#createOwnMesh(entry.x, entry.y, entry.z, computeCombinedMask(this.#world, entry.x, entry.y, entry.z), roundedEdges));
-                continue;
-            }
             if(!byShape.has(entry.key)){byShape.set(entry.key, []);}
             byShape.get(entry.key).push(entry);
         }
@@ -125,7 +117,8 @@ export class ChunkRenderer
     // one instanced mesh for all the blocks of a shape : the matrix of each is its rotation, then its position
     #createInstancedMesh(key, entries)
     {
-        const {geometry} = this.#cache.get(key);
+        const {mask, roundedEdgeBits} = splitShape(key);
+        const {geometry} = this.#cache.get(mask, roundedEdgeBits);
         // the plain cube has no gutters, so one material is enough
         const material = key === 0n ? this.#material : [this.#material, this.#gutterMaterial, ...this.#rampMaterial];
         const mesh = new THREE.InstancedMesh(geometry, material, entries.length);
@@ -149,34 +142,14 @@ export class ChunkRenderer
         return mesh;
     }
 
-    // a block with an effective rounded edge : its geometry is made for it alone and freed with it
-    #createOwnMesh(x, y, z, mask, roundedEdges)
-    {
-        const mesh = new THREE.Mesh(generateBlockGeometry(mask, {roundedEdges}), [this.#material, this.#gutterMaterial, ...this.#rampMaterial]);
-        mesh.position.set(x, y, z);
-        mesh.userData.ownsGeometry = true;
-        if(SHOW_WIREFRAME)
-        {
-            mesh.add(new THREE.Mesh(mesh.geometry, this.#wireMaterial));
-        }
-        return mesh;
-    }
-
     // does nothing when the chunk has nothing drawn
     #removeChunkObjects(chunkKey)
     {
         for(const object of this.#chunkObjects.get(chunkKey) ?? [])
         {
             this.#scene.remove(object);
-            if(object.isInstancedMesh)
-            {
-                // frees the instance buffer ; the geometry is the cache's
-                object.dispose();
-            }
-            else if(object.userData.ownsGeometry)
-            {
-                object.geometry.dispose();
-            }
+            // frees the instance buffer ; the geometry is the cache's
+            object.dispose();
         }
         this.#chunkObjects.delete(chunkKey);
     }
