@@ -5,7 +5,7 @@ import {computeCombinedMask} from "./combined_mask.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
-export const SHOW_WIREFRAME = true;
+export const SHOW_WIREFRAME = false;
 
 export class ChunkRenderer
 {

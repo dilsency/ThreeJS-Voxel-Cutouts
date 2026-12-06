@@ -158,9 +158,8 @@ function init()
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         // the gutters (the walls, slopes and floors inside the cutouts) get their own color, to tell them from the cube faces
         const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-        // the ramps of concave corners get a third color
-        const rampMaterial = new THREE.MeshStandardMaterial({color: 0xd92b2b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-        chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial, rampMaterial);
+        // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
+        chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
         // both blocks live in chunk (0, 0, 0)
         chunkRenderer.rebuildChunk(0, 0, 0);
 
