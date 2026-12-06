@@ -90,6 +90,26 @@ Rendering and flow use a **combined mask**: the block's own base mask, combined 
   solid on a diagonal (blocks touching only along an edge, "saddle") = **no connection (call)**.
 - **Tube on a covered face (call):** joins the neighbour's tube if it also has one; otherwise it is a dead end.
 
+## 5b. Rounded block variants (decided with the user; not built yet)
+
+Blocks come in variants, mostly colours and textures. One planned kind is a **rounded block**: the cube's edges are
+rounded for aesthetic variety.
+
+- **Start: ignore all arms on rounded blocks (decided).** An arm runs to a cube edge and exits there, and rounding
+  removes the edge material, so the gutters would not line up with the next block. A rounded variant makes the
+  combined mask drop all of the block's arm bits and its carve bits (a corner pocket makes no sense without arms),
+  the same way a covered face drops its arms (section 5). Tube bits are not affected by this rule.
+- **The base mask is untouched.** It keeps whatever arms were set, so lifting the rule later brings them straight
+  back, with no data migration. Likely later relaxation (not decided): keep an arm if it does not reach a rounded
+  edge, which needs a per-edge rounding flag and a rule that an arm and a rounded edge cannot share an edge.
+- **The rounding lives in the block variant**, next to colour and texture, never in the 30-bit mask, which stays
+  purely about channels. The rounding style can change without touching channel data.
+- **Consequences:** the channel graph reads the combined mask, so a rounded block gets no arm edges and no edge
+  ports automatically. A neighbour's arm that exits toward a rounded block ends in a notch against its face, a dead
+  end (to be settled when it is built). Collision is unchanged (section 8b2): a rounded block is still a full cube to
+  walk on. Two rounded blocks side by side leave a small groove at the seam, which is the intended look.
+- **Not built yet:** there is no variant system and no rounded geometry in the project.
+
 ## 6. Geometry (call, except where noted)
 
 Generate block meshes lazily from the combined mask and cache them. Never hand-author.
@@ -185,6 +205,20 @@ network (pumps, pressure, demand, whatever the game decides), not height-based p
     tubes near the player are shown as an **outline or silhouette, always drawn on top**, like the player's own
     silhouette. Cutting away or ghosting blocks is no longer needed for this. How far "nearby" reaches, and
     whether it follows the player or the camera, is left to the builder.
+
+## 8b2. Walking on the blocks: collision (call, discussed with the user)
+
+A character walking on top of the blocks collides with **plain unit cubes**, never with the carved mesh.
+
+- Collision reads the voxel grid (`world.isSolid(x, y, z)`): a solid cell is a full cube. Every top face is then a flat
+  plane, however deep the gutter in it is, and the character walks straight over gutters, ramps and notches.
+- The render mesh (`generateBlockGeometry`, the troughs, the ramp pockets) is cosmetic as far as physics goes, so
+  changing `gutterRadius`, `rampSegments` or the trough profile never changes how the world feels to walk on.
+- Visual consequence: the character floats up to one gutter radius (0.1) above a gutter floor. That is the size of the groove,
+  so it should read as walking over it; feet or a shadow can be adjusted if it does not.
+- Anything that does use the gutters (resources, the magnetic object of section 8b) reads the channel graph of section 8,
+  not collision. The two stay separate.
+- Not built yet: the project has no character or physics.
 
 ## 8c. Multiplayer (call; the user was open to it)
 
