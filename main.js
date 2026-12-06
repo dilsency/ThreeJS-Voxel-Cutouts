@@ -257,7 +257,7 @@ function init()
                 chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
             }
         }
-        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges};
+        window.voxel = {camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges};
 
         // TEMPORARY : keys that randomize chunk (0, 0, 0)
         //   R : the arm masks of all blocks
