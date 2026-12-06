@@ -90,27 +90,38 @@ Rendering and flow use a **combined mask**: the block's own base mask, combined 
   solid on a diagonal (blocks touching only along an edge, "saddle") = **no connection (call)**.
 - **Tube on a covered face (call):** joins the neighbour's tube if it also has one; otherwise it is a dead end.
 
-## 5b. Rounded block variants (decided with the user; not built yet)
+## 5b. Rounded block variants (decided with the user; first version built)
 
-Blocks come in variants, mostly colours and textures. One planned kind is a **rounded block**: the cube's edges are
+Blocks come in variants, mostly colours and textures. One kind is a **rounded block**: some of the cube's 12 edges are
 rounded for aesthetic variety.
 
-- **Start: ignore all arms on rounded blocks (decided).** An arm runs to a cube edge and exits there, and rounding
-  removes the edge material, so the gutters would not line up with the next block. A rounded variant makes the
-  combined mask drop all of the block's arm bits and its carve bits (a corner pocket makes no sense without arms),
-  the same way a covered face drops its arms (section 5). Tube bits are not affected by this rule.
-- **The base mask is untouched.** It keeps whatever arms were set, so lifting the rule later brings them straight
-  back, with no data migration. Likely later relaxation (not decided): keep an arm if it does not reach a rounded
-  edge, which needs a per-edge rounding flag and a rule that an arm and a rounded edge cannot share an edge.
+- **Requested and effective edges (decided).** Like the two masks, there are two sets. A block's variant stores the
+  edges it **asks** to have rounded (`World.getRoundedEdges` / `setRoundedEdges`, a sparse per-block number with bit e
+  for `EDGES[e]`, next to the base masks, cleared when the block becomes air). The **effective** set
+  (`computeRoundedEdges`, in `rounded_edges.js`) is what is drawn: a requested edge is **undone when a solid
+  neighbour touches either of the edge's two faces**, since the rounding would leave a groove against that
+  neighbour's flat face. This holds whether or not the neighbour is rounded itself. The stored request never
+  changes, so removing the neighbour brings the rounding back, as removing a covering block brings the arms back.
+  A block that only touches along the edge line (the diagonal cell) does not undo it (call, easy to change).
+- **Arms and rounding (decided).** Only an arm that runs into a rounded edge conflicts with it: the arm on each of
+  the edge's two faces that leads toward the other face (it would exit through the edge), and the carve bit of that
+  edge. These are left out of the combined mask (`getMaskWithoutRoundedEdgeBits`), and the generator applies the same
+  rule to the edges it is given. Every other arm is kept. Because the effective set is used, an arm that was left out
+  comes back when a neighbour undoes the rounding. The rounding radius is kept under 0.5 minus the gutter radius, so
+  the rounding stays clear of the arms and the pit.
+- **The base mask is untouched.** It keeps whatever arms were set.
 - **The rounding lives in the block variant**, next to colour and texture, never in the 30-bit mask, which stays
   purely about channels. The rounding style can change without touching channel data.
-- **Consequences:** the channel graph reads the combined mask, so a rounded block gets no arm edges and no edge
-  ports automatically. A neighbour's arm that exits toward a rounded block ends in a notch against its face, a dead
-  end (to be settled when it is built). Collision is unchanged (section 8b2): a rounded block is still a full cube to
-  walk on. Two rounded blocks side by side leave a small groove at the seam, which is the intended look.
-- **Not built yet:** there is no variant system and no rounded geometry in the project.
+- **Consequences:** the channel graph reads the combined mask, so it sees no arm into a rounded edge. A neighbour's
+  arm that exits toward a rounded block would end in a notch against its face, a dead end, but a touching neighbour
+  undoes the rounding on the touching faces anyway. Collision is unchanged (section 8b2): a rounded block is still a
+  full cube to walk on.
+- **Built so far:** the generator option `roundedEdges` (with `roundRadius`, default 0.2, and `roundSegments`,
+  default 4), the world storage, the neighbour rule, the arm filter, and the renderer plumbing (a block with an
+  effective rounded edge gets its own mesh), and rounded edges that meet at a corner (below). **Not built:**
+  mesh caching and rotations for rounded blocks, and variants in general (colours, textures).
 
-### How one rounded edge would be built (call, discussed with the user)
+### How one rounded edge is built (call, discussed with the user)
 
 Example: the edge shared by the +Y face and the -X face (the pair of faces 1 and 2 in `EDGES`), which runs along Z.
 
@@ -119,8 +130,9 @@ Example: the edge shared by the +Y face and the -X face (the pair of faces 1 and
 - **Closedness:** the arc's vertices must come from one formula, shared by the end faces and the curved strip, so the mesh stays closed (the same care as at the ramps).
 - **Shading:** the ramp is faceted on purpose so its angles show. A rounded edge should look smooth, so the strip's vertices get normals that follow the circle. With three or four segments that reads as a true round edge.
 - **Where it is stored:** the block variant holds a set of rounded edges, indexed like `EDGES`. It is passed to the generator as an extra input and is part of the mesh cache key, so a rounded and a plain block never share a mesh. With the rotation system, one canonical rounded edge could be rotated into the other positions instead of generating each.
-- **Interactions:** arms and carve bits are ignored on a rounded block (above). Collision is unchanged (section 8b2). A solid neighbour hides the covered face but not the bevel, so a small groove shows at the seam, which is the intended look; suppressing rounding where the faces are covered would be a separate rule, not decided.
-- **Left for later:** two rounded edges meeting at a corner need a small corner patch (a piece of a sphere) to close the gap. A single rounded edge does not.
+- **Interactions:** see the list above: arms that run into the edge are left out, a solid neighbour on either face undoes the rounding, and collision is unchanged (section 8b2).
+- **Edges that meet at a corner (built):** each strip is cut at the end by the other rounded edge, so that the two strips meet along a mitre line instead of both running to the end of the block. At a corner with two rounded edges, a strip stops where the other edge's rounding begins: the radius in from the end on the side of the face they share, all the way out on the other side. With three rounded edges at one corner, each strip stops at the nearer of the two others, so the three meet on three mitre lines at one point, a rounded corner without a sphere. No separate patch is needed, which keeps the mesh closed with no extra vertices: every mitre line runs from arc point to arc point of the same index on both strips.
+- **Even segment count:** the three-edge corner needs the middle of the arc to be a point, so the segment count is rounded up to an even number, at least 2 (1 becomes 2, 3 becomes 4). An odd count left holes at three-edge corners, found by checking every set of edges. Every set of 12 edges stays closed for 2, 4, 6 and 8 segments.
 
 ## 6. Geometry (call, except where noted)
 

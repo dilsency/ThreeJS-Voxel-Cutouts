@@ -10,6 +10,7 @@ import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
+import {EDGES, getArmIndexFor} from "./classes/voxel/cube_topology.js";
 
 // bare minimum
 var scene;
@@ -143,6 +144,18 @@ function init()
 
         // a third block, a plain cube right above the first one
         world.setBlock(0, 1, 0, 1);
+
+        // TEMPORARY : a block with a rounded edge, away from the others, at x = -2
+        // its upper x- edge (the -X face, 1, and the +Y face, 2) is rounded, and it has three arms : two on its +Y face, one toward -X, which runs into the rounded edge and is left out, and one toward +Z, which is kept ; and one on its +Z face toward -X
+        // to see the rounding undone by a neighbour : voxel.world.setBlock(-2, 1, 0, 1); voxel.chunkRenderer.onBlockChanged(-2, 1, 0) (and setBlock(..., 0) to bring it back) ; the arm toward -X comes back then
+        const roundedEdge = EDGES.findIndex(([faceA, faceB]) => faceA === 1 && faceB === 2);
+        world.setBlock(-2, 0, 0, 1);
+        world.setRoundedEdges(-2, 0, 0, 1 << roundedEdge);
+        let roundedMask = 0n;
+        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(2, getArmIndexFor(2, 1)), true);
+        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(2, getArmIndexFor(2, 4)), true);
+        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(4, getArmIndexFor(4, 1)), true);
+        world.setBaseMask(-2, 0, 0, roundedMask);
     }
 
     //
@@ -160,8 +173,9 @@ function init()
         const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
-        // both blocks live in chunk (0, 0, 0)
+        // the first blocks live in chunk (0, 0, 0), the rounded test block at x = -2 in the chunk next to it
         chunkRenderer.rebuildChunk(0, 0, 0);
+        chunkRenderer.rebuildChunk(-1, 0, 0);
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
         // for example : voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
@@ -190,15 +204,72 @@ function init()
             chunkRenderer.rebuildChunk(cx, cy, cz);
             return positions.length;
         }
-        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk};
 
-        // TEMPORARY : the R key randomizes the masks of all blocks in chunk (0, 0, 0)
-        // it is ignored while a modifier is held, so that the browser's own shortcuts (Ctrl+R or Cmd+R reloads the page) still work, and when the key is held down
+        // makes the cells of a small cube at the chunk's low corner solid or air at random, then redraws the chunk once
+        // size is the side of the cube in cells, 3 by default (so 27 cells, the whole chunk is 16) ; solidChance is the chance of each cell to be solid, 0.5 by default
+        // a cell that stays solid keeps its base mask and rounded edges, a cell that becomes air loses them (see World.setBlock), a new solid cell is a plain cube
+        // the neighbours across the chunk border are redrawn too, since their combined masks can change
+        function randomizeChunkSolidity(cx, cy, cz, solidChance = 0.5, size = 3)
+        {
+            const chunkSize = 16;
+            let solidCount = 0;
+            for(let lz = 0; lz < size; lz++)
+            {
+                for(let ly = 0; ly < size; ly++)
+                {
+                    for(let lx = 0; lx < size; lx++)
+                    {
+                        const isSolid = Math.random() < solidChance;
+                        world.setBlock(cx * chunkSize + lx, cy * chunkSize + ly, cz * chunkSize + lz, isSolid ? 1 : 0);
+                        if(isSolid){solidCount++;}
+                    }
+                }
+            }
+            rebuildChunkAndBorders(cx, cy, cz);
+            return solidCount;
+        }
+
+        // gives every solid block of a chunk a random request of rounded edges, then redraws the chunk once
+        // edgeChance is the chance of each of the 12 edges of each block, 0.2 by default ; which of them are really rounded still depends on the neighbours (see computeRoundedEdges)
+        function randomizeChunkRoundedEdges(cx, cy, cz, edgeChance = 0.2)
+        {
+            const positions = [];
+            world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });
+            for(const [x, y, z] of positions)
+            {
+                let edgeBits = 0;
+                for(let edge = 0; edge < EDGES.length; edge++)
+                {
+                    if(Math.random() < edgeChance){edgeBits |= 1 << edge;}
+                }
+                world.setRoundedEdges(x, y, z, edgeBits);
+            }
+            rebuildChunkAndBorders(cx, cy, cz);
+            return positions.length;
+        }
+
+        // rebuilds a chunk and the six chunks around it : a block at the border looks at its neighbour in the next chunk, and that one can have changed
+        function rebuildChunkAndBorders(cx, cy, cz)
+        {
+            chunkRenderer.rebuildChunk(cx, cy, cz);
+            for(const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]])
+            {
+                chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
+            }
+        }
+        window.voxel = {world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges};
+
+        // TEMPORARY : keys that randomize chunk (0, 0, 0)
+        //   R : the arm masks of all blocks
+        //   T : which cells are solid and which are air
+        //   E : the rounded edges of all blocks
+        // they are ignored while a modifier is held, so that the browser's own shortcuts (Ctrl+R or Cmd+R reloads the page) still work, and when the key is held down
         window.addEventListener("keydown", (event) =>
         {
-            if(event.code !== "KeyR"){return;}
             if(event.repeat || event.ctrlKey || event.metaKey || event.altKey){return;}
-            randomizeChunk(0, 0, 0);
+            if(event.code === "KeyR"){randomizeChunk(0, 0, 0);}
+            else if(event.code === "KeyT"){randomizeChunkSolidity(0, 0, 0);}
+            else if(event.code === "KeyE"){randomizeChunkRoundedEdges(0, 0, 0);}
         });
     }
 

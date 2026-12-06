@@ -8,6 +8,8 @@ export class World
     #chunks = new Map();
     // "cx,cy,cz" -> Map(local index -> base mask as a bigint) ; sparse, only blocks that have channels
     #masks = new Map();
+    // "cx,cy,cz" -> Map(local index -> the requested rounded edges, bit e for the edge EDGES[e]) ; sparse, only blocks that ask for rounding
+    #roundedEdges = new Map();
     // #endregion privates
 
     // #region minimal real bodies
@@ -38,10 +40,11 @@ export class World
         }
         chunk[this.#localIndex(x, y, z)] = id;
 
-        // replacing a block with air clears its base mask
+        // replacing a block with air clears its base mask and its rounded edges
         if(id === 0)
         {
             this.#masks.get(key)?.delete(this.#localIndex(x, y, z));
+            this.#roundedEdges.get(key)?.delete(this.#localIndex(x, y, z));
         }
     }
 
@@ -95,6 +98,39 @@ export class World
         else
         {
             masks.set(this.#localIndex(x, y, z), mask);
+        }
+        return true;
+    }
+
+    // the edges a block asks to have rounded, as a number with bit e set for the edge EDGES[e] ; 0 when none
+    // which of them are really rounded depends on the neighbours (see computeRoundedEdges)
+    getRoundedEdges(x, y, z)
+    {
+        const [cx, cy, cz] = this.chunkCoords(x, y, z);
+        return this.#roundedEdges.get(cx + "," + cy + "," + cz)?.get(this.#localIndex(x, y, z)) ?? 0;
+    }
+
+    // returns false and does nothing when the block is air ; 0 is the same as no request
+    setRoundedEdges(x, y, z, edgeBits)
+    {
+        if(!this.isSolid(x, y, z)){return false;}
+
+        const [cx, cy, cz] = this.chunkCoords(x, y, z);
+        const key = cx + "," + cy + "," + cz;
+        let requests = this.#roundedEdges.get(key);
+        if(requests == null)
+        {
+            requests = new Map();
+            this.#roundedEdges.set(key, requests);
+        }
+
+        if(edgeBits === 0)
+        {
+            requests.delete(this.#localIndex(x, y, z));
+        }
+        else
+        {
+            requests.set(this.#localIndex(x, y, z), edgeBits);
         }
         return true;
     }

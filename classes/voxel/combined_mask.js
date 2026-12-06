@@ -1,6 +1,7 @@
 import {FACE_NORMALS, EDGES, getArmIndexFor} from "./cube_topology.js";
 import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, hasBit} from "./mask.js";
 import {classifyEdgeCells} from "./edge_classification.js";
+import {computeRoundedEdges, getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 
 // the block's base mask, combined with what its surroundings change : what is drawn, and what the channel graph reads
 // returns 0n for air
@@ -8,6 +9,7 @@ import {classifyEdgeCells} from "./edge_classification.js";
 //   a covered face : when the neighbour in a face's direction is solid, that face's arms are left out, so nothing is cut out of it and nothing is drawn there
 //   (this goes for every block on both sides of the touching faces, whether the neighbour has arms on that face or not)
 //   the tube bits are copied unchanged
+//   a rounded edge : the arms that run into one of the block's rounded edges, and the carve bit of that edge, are left out (see computeRoundedEdges for which edges are rounded)
 //   a concave carve : the corner block of an inside corner gets the carve bit of that edge, when the floor and the wall both have an arm toward it (see below)
 // not yet : the convex carve bits (plan Task 4's lip rule)
 // the base mask itself is never modified, so removing the covering block brings the arms back
@@ -53,7 +55,7 @@ export function computeCombinedMask(world, x, y, z)
             mask = getMaskWithBit(mask, getCarveBitIndex(edge), true);
         }
     }
-    return mask;
+    return getMaskWithoutRoundedEdgeBits(mask, computeRoundedEdges(world, x, y, z));
 
     // the stub lines below are now unreachable
     console.error("[voxel-cutouts] not implemented: computeCombinedMask");

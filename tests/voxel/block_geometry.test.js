@@ -1,6 +1,7 @@
 import {describe, it, expect, vi} from "vitest";
 import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
 import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {getArmIndexFor, getEdgeIndex} from "../../classes/voxel/cube_topology.js";
 import {createSeededRandom} from "./seeded_random.js";
 
 // #region helpers
@@ -821,5 +822,159 @@ describe("generateBlockGeometry groups : cube faces and gutter, for two material
     {
         const geometry = generateBlockGeometry(1n << 30n, {style: "trough"});
         expect(geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1, 2, 3, 4]);
+    });
+});
+
+describe("generateBlockGeometry with a rounded edge", () =>
+{
+    // the edge of faces 1 (-X) and 2 (+Y) is edge 4 : the upper x- edge, running along Z
+    const edge = 4;
+    const radius = 0.1;
+
+    // the area the corner loses : the radius by radius square minus the polygon of the circle's center and the arc's points
+    const getLostArea = (segments) => radius * radius - (radius * radius / 2) * segments * Math.sin(Math.PI / (2 * segments));
+
+    it("stays closed and loses the corner's volume, for several segment counts", () =>
+    {
+        for(const roundSegments of [2, 4, 8])
+        {
+            const geometry = generateBlockGeometry(0n, {roundedEdges: [edge], roundRadius: radius, roundSegments});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+            expect(getSignedVolume(geometry)).toBeCloseTo(1 - getLostArea(roundSegments), 6);
+            expectUnitNormals(geometry);
+        }
+    });
+
+    it("has smooth normals along the curve : a different one at each point of the arc between the two faces", () =>
+    {
+        const geometry = generateBlockGeometry(0n, {roundedEdges: [edge], roundRadius: radius, roundSegments: 4});
+        const normal = geometry.getAttribute("normal");
+        const normals = new Set();
+        for(let i = 0; i < normal.count; i++)
+        {
+            // the normals of the faces themselves are along an axis ; the ones in between belong to the curve
+            if(Math.abs(normal.getX(i)) > 1e-6 && Math.abs(normal.getY(i)) > 1e-6)
+            {
+                normals.add(normal.getX(i).toFixed(4) + "," + normal.getY(i).toFixed(4));
+            }
+        }
+        expect(normals.size).toBe(3);
+    });
+
+    it("leaves out the arms that run into the rounded edge, and keeps every other arm", () =>
+    {
+        // the arm on the +Y face toward -X and the arm on the -X face toward +Y both exit through the rounded edge
+        const conflicting = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(2, getArmIndexFor(2, 1)), true), getArmBitIndex(1, getArmIndexFor(1, 2)), true);
+        expect(generateBlockGeometry(conflicting, {roundedEdges: [edge]}).index.count).toBe(generateBlockGeometry(0n, {roundedEdges: [edge]}).index.count);
+        // an arm along the edge, on the +Y face toward +Z, is kept
+        const along = getMaskWithBit(0n, getArmBitIndex(2, getArmIndexFor(2, 4)), true);
+        expect(generateBlockGeometry(along, {roundedEdges: [edge]}).index.count).toBeGreaterThan(generateBlockGeometry(0n, {roundedEdges: [edge]}).index.count);
+        // the carve bit of the edge is left out too
+        expect(generateBlockGeometry(1n << BigInt(30 + edge), {roundedEdges: [edge]}).index.count).toBe(generateBlockGeometry(0n, {roundedEdges: [edge]}).index.count);
+        expect(getSignedVolume(generateBlockGeometry(0n, {roundedEdges: []}))).toBeCloseTo(1, 9);
+    });
+
+    it("stays closed with arms on the block, for each rounded edge", () =>
+    {
+        for(let each = 0; each < 12; each++)
+        {
+            for(const armChance of [0.2, 0.5])
+            {
+                const random = createSeededRandom(each * 7 + Math.round(armChance * 100));
+                for(let attempt = 0; attempt < 5; attempt++)
+                {
+                    const mask = getRandomBaseMask(armChance, random);
+                    const geometry = generateBlockGeometry(mask, {roundedEdges: [each]});
+                    for(const count of getEdgeUseCounts(geometry).values())
+                    {
+                        expect(count).toBe(2);
+                    }
+                }
+            }
+        }
+    });
+
+    it("rounds every one of the 12 edges without opening the mesh", () =>
+    {
+        for(let each = 0; each < 12; each++)
+        {
+            const geometry = generateBlockGeometry(0n, {roundedEdges: [each]});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+
+    it("uses an even number of segments, at least 2, so that three strips can meet at a corner", () =>
+    {
+        const triangles = (roundSegments) => generateBlockGeometry(0n, {roundedEdges: [edge], roundRadius: radius, roundSegments}).index.count;
+        expect(triangles(1)).toBe(triangles(2));
+        expect(triangles(3)).toBe(triangles(4));
+        expect(triangles(5)).toBe(triangles(6));
+        expect(triangles(4)).toBeGreaterThan(triangles(2));
+    });
+});
+
+describe("generateBlockGeometry with rounded edges that meet at a corner", () =>
+{
+    const expectClosed = (geometry) =>
+    {
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+    };
+
+    it("stays closed for every pair of edges, whatever the segment count", () =>
+    {
+        for(const roundSegments of [1, 2, 3, 4, 6])
+        {
+            for(let first = 0; first < 12; first++)
+            {
+                for(let second = first + 1; second < 12; second++)
+                {
+                    expectClosed(generateBlockGeometry(0n, {roundedEdges: [first, second], roundSegments}));
+                }
+            }
+        }
+    });
+
+    it("stays closed for the three edges of each of the 8 corners, and for all 12 edges", () =>
+    {
+        for(const roundSegments of [1, 2, 3, 4, 5])
+        {
+            for(const cornerFaces of [[0, 2, 4], [0, 2, 5], [0, 3, 4], [0, 3, 5], [1, 2, 4], [1, 2, 5], [1, 3, 4], [1, 3, 5]])
+            {
+                const edges = [[0, 1], [0, 2], [1, 2]].map(([a, b]) => getEdgeIndex(cornerFaces[a], cornerFaces[b]));
+                expectClosed(generateBlockGeometry(0n, {roundedEdges: edges, roundSegments}));
+            }
+            expectClosed(generateBlockGeometry(0n, {roundedEdges: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], roundSegments}));
+        }
+    });
+
+    it("stays closed for random sets of edges, with random arms on the block", () =>
+    {
+        const random = createSeededRandom(4711);
+        for(let attempt = 0; attempt < 150; attempt++)
+        {
+            const roundedEdges = [];
+            for(let each = 0; each < 12; each++)
+            {
+                if(random() < 0.35){roundedEdges.push(each);}
+            }
+            expectClosed(generateBlockGeometry(getRandomBaseMask(0.3, random), {roundedEdges}));
+        }
+    });
+
+    it("takes more volume off with more edges rounded, and never goes below the volume of the cube minus its 12 rounded edges", () =>
+    {
+        const volume = (roundedEdges) => getSignedVolume(generateBlockGeometry(0n, {roundedEdges, roundRadius: 0.1}));
+        expect(volume([0, 5])).toBeLessThan(volume([0]));
+        expect(volume([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toBeGreaterThan(0.9);
+        expect(volume([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toBeLessThan(volume([0, 1, 2, 3, 4, 5]));
     });
 });

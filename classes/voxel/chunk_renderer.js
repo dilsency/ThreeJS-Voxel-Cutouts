@@ -2,6 +2,7 @@ import * as THREE from "three";
 import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./block_geometry.js";
 import {affectedBlocks} from "./affected_neighbours.js";
 import {computeCombinedMask} from "./combined_mask.js";
+import {computeRoundedEdges} from "./rounded_edges.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
@@ -70,13 +71,14 @@ export class ChunkRenderer
         this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
         {
             const mask = computeCombinedMask(this.#world, x, y, z);
-            if(mask === 0n)
+            const roundedEdges = computeRoundedEdges(this.#world, x, y, z);
+            if(mask === 0n && roundedEdges.length === 0)
             {
                 plainPositions.push([x, y, z]);
             }
             else
             {
-                this.#addBlockMesh(x, y, z, mask, chunkKey);
+                this.#addBlockMesh(x, y, z, mask, roundedEdges, chunkKey);
             }
         });
         this.#addPlainMesh(chunkKey, plainPositions);
@@ -92,14 +94,15 @@ export class ChunkRenderer
         const blockKey = x + "," + y + "," + z;
 
         const mask = computeCombinedMask(this.#world, x, y, z);
-        const isPlain = this.#world.isSolid(x, y, z) && mask === 0n;
+        const roundedEdges = computeRoundedEdges(this.#world, x, y, z);
+        const isPlain = this.#world.isSolid(x, y, z) && mask === 0n && roundedEdges.length === 0;
         const wasPlain = this.#chunkPlainKeys.get(chunkKey)?.has(blockKey) ?? false;
 
         // its own mesh
         this.#removeBlockMesh(blockKey, chunkKey);
-        if(this.#world.isSolid(x, y, z) && mask !== 0n)
+        if(this.#world.isSolid(x, y, z) && !isPlain)
         {
-            this.#addBlockMesh(x, y, z, mask, chunkKey);
+            this.#addBlockMesh(x, y, z, mask, roundedEdges, chunkKey);
         }
 
         // the plain cubes
@@ -128,10 +131,10 @@ export class ChunkRenderer
     // #endregion minimal real body
 
     // #region methods private
-    #addBlockMesh(x, y, z, mask, chunkKey)
+    #addBlockMesh(x, y, z, mask, roundedEdges, chunkKey)
     {
         const blockKey = x + "," + y + "," + z;
-        const mesh = new THREE.Mesh(generateBlockGeometry(mask), [this.#material, this.#gutterMaterial, ...this.#rampMaterial]);
+        const mesh = new THREE.Mesh(generateBlockGeometry(mask, {roundedEdges}), [this.#material, this.#gutterMaterial, ...this.#rampMaterial]);
         mesh.position.set(x, y, z);
         if(SHOW_WIREFRAME)
         {
@@ -205,7 +208,7 @@ export class ChunkRenderer
         const plainPositions = [];
         this.#world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) =>
         {
-            if(computeCombinedMask(this.#world, x, y, z) === 0n)
+            if(computeCombinedMask(this.#world, x, y, z) === 0n && computeRoundedEdges(this.#world, x, y, z).length === 0)
             {
                 plainPositions.push([x, y, z]);
             }

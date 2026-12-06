@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import polygonClipping from "polygon-clipping";
-import {FACE_NORMALS, EDGES, getArmDirection, getArmTargetFace, getArmIndexFor} from "./cube_topology.js";
+import {FACE_NORMALS, EDGES, getArmDirection, getArmTargetFace, getArmIndexFor, getEdgeIndex} from "./cube_topology.js";
 import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
+import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
 // a pit without arms has no state in the mask, so it is requested here instead
@@ -9,7 +10,8 @@ import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3 };
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+// roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus the gutter radius, so the rounding stays clear of the arms and the pit
 // rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (at least 1 ; with an odd number the middle face crosses the mitre line, so it is built as two coplanar pieces, one per half)
 // the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
 
@@ -514,6 +516,118 @@ function addSingleArmFace(builder, face, arm, ring, radius)
 }
 // #endregion faces
 
+// #region rounded edges
+// a rounded edge replaces the sharp corner of faces A and B by a quarter circle of the given radius, drawn as a polyline of flat pieces
+// in the plane of the two faces, with the edge at (nA * 0.5, nB * 0.5) (nA and nB are the faces' normals along their axes), the circle's center is the radius in from both faces
+// the polyline's points are the same on the two end faces and on the curved strip, so the mesh stays closed
+function getRoundedEdgeArc(edge, radius, segments)
+{
+    const [faceA, faceB] = EDGES[edge];
+    const axisA = Math.floor(faceA / 2);
+    const axisB = Math.floor(faceB / 2);
+    const axisC = 3 - axisA - axisB;
+    const signA = FACE_NORMALS[faceA][axisA];
+    const signB = FACE_NORMALS[faceB][axisB];
+    // an even count, at least 2 : where three rounded edges meet at a corner, their three strips meet at the middle of the arcs, which has to be a point of the arc (see getStripReach)
+    const count = Math.max(2, 2 * Math.ceil(Math.round(segments) / 2));
+    // the points on the arc, from face A's surface to face B's, each with its outward normal (in the plane's two axes)
+    const points = [];
+    for(let i = 0; i <= count; i++)
+    {
+        const angle = (Math.PI / 2) * i / count;
+        const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+        points.push({a: signA * (0.5 - radius + radius * cos), b: signB * (0.5 - radius + radius * sin), normalA: signA * cos, normalB: signB * sin});
+    }
+    return {faceA, faceB, axisA, axisB, axisC, signA, signB, points};
+}
+
+// the shapes cut out of the faces, in each face's (u, v) plane, reaching past the square by the margin
+function addRoundedEdgeShapes(shapesByFace, roundedEdges, radius, segments, margin)
+{
+    for(const edge of roundedEdges)
+    {
+        const {faceA, faceB, axisA, axisB, axisC, signA, signB, points} = getRoundedEdgeArc(edge, radius, segments);
+        // a shape given by its points as {axis: value} is read in a face's (u, v) plane
+        const addShape = (face, corners) =>
+        {
+            const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== Math.floor(face / 2));
+            shapesByFace[face].push(corners.map((corner) => [corner[axisU], corner[axisV]]));
+        };
+        const corner = (valueA, valueB, valueC) =>
+        {
+            const result = [0, 0, 0];
+            result[axisA] = valueA;
+            result[axisB] = valueB;
+            result[axisC] = valueC;
+            return result;
+        };
+        const reach = 0.5 + margin;
+        // face A : the strip from the radius in from the edge out past it, along the whole edge
+        // (the face's own axis is axisA, so its (u, v) plane has axisB and axisC)
+        addShape(faceA, [corner(0, signB * (0.5 - radius), -reach), corner(0, signB * reach, -reach), corner(0, signB * reach, reach), corner(0, signB * (0.5 - radius), reach)]);
+        addShape(faceB, [corner(signA * (0.5 - radius), 0, -reach), corner(signA * reach, 0, -reach), corner(signA * reach, 0, reach), corner(signA * (0.5 - radius), 0, reach)]);
+        // the two end faces : the corner outside the arc
+        const outside = [corner(signA * reach, signB * (0.5 - radius), 0), corner(signA * reach, signB * reach, 0), corner(signA * (0.5 - radius), signB * reach, 0)];
+        const shape = [...points.map((point) => corner(point.a, point.b, 0)), ...outside.slice(2), ...outside.slice(0, 2).reverse()];
+        for(const endFace of [axisC * 2, axisC * 2 + 1])
+        {
+            addShape(endFace, shape);
+        }
+    }
+}
+
+// the curved strips between the faces, one flat quad per piece of the arc, with the normals of the circle at each point
+// a strip runs the whole length of its edge, except at a corner where another rounded edge meets it : there the two strips meet along a mitre line (see getStripReach)
+function addRoundedEdgeStrips(builder, roundedEdges, radius, segments)
+{
+    for(const edge of roundedEdges)
+    {
+        const {faceA, faceB, axisA, axisB, axisC, points} = getRoundedEdgeArc(edge, radius, segments);
+        const addPoint = (point, along) =>
+        {
+            const position = [0, 0, 0];
+            position[axisA] = point.a;
+            position[axisB] = point.b;
+            position[axisC] = along;
+            const normal = [0, 0, 0];
+            normal[axisA] = point.normalA;
+            normal[axisB] = point.normalB;
+            return builder.addVertex(position, normal);
+        };
+        // how far the strip reaches from the middle of the edge at each point of the arc, at the end on the +axisC side and the -axisC side
+        const reachHigh = getStripReach(roundedEdges, faceA, faceB, axisC * 2, radius, points.length - 1);
+        const reachLow = getStripReach(roundedEdges, faceA, faceB, axisC * 2 + 1, radius, points.length - 1);
+        for(let i = 0; i < points.length - 1; i++)
+        {
+            const ids = [addPoint(points[i], -reachLow[i]), addPoint(points[i + 1], -reachLow[i + 1]), addPoint(points[i + 1], reachHigh[i + 1]), addPoint(points[i], reachHigh[i])];
+            builder.addTriangle(ids[0], ids[1], ids[2]);
+            builder.addTriangle(ids[0], ids[2], ids[3]);
+        }
+    }
+}
+
+// how far (along the edge, from the middle, at most 0.5) a rounded edge's strip reaches at each point of its arc, at the end that lies on endFace
+// the end's corner has three edges, this one (faces A and B), one between A and endFace, one between B and endFace
+// when the one between A and endFace is rounded too, the strip stops where that edge's rounding begins, which is the radius in from the end where the strip is on face A and all the way out where it is on face B ; the other way round for the edge between B and endFace
+// where both are rounded the strip stops at the nearer of the two, so the three strips meet on three mitre lines at the corner
+// the arc points are shared with the other edges' arcs (same radius, same segments), so the mitre lines join up vertex to vertex
+function getStripReach(roundedEdges, faceA, faceB, endFace, radius, count)
+{
+    const reach = [];
+    const roundedAtA = roundedEdges.includes(getEdgeIndex(faceA, endFace));
+    const roundedAtB = roundedEdges.includes(getEdgeIndex(faceB, endFace));
+    for(let i = 0; i <= count; i++)
+    {
+        const angle = (Math.PI / 2) * i / count;
+        let value = 0.5;
+        if(roundedAtA){value = Math.min(value, 0.5 - radius + radius * Math.sin(angle));}
+        if(roundedAtB){value = Math.min(value, 0.5 - radius + radius * Math.cos(angle));}
+        reach.push(value);
+    }
+    return reach;
+}
+// #endregion rounded edges
+
 // #region ramps
 // the carve edges that get a ramp pocket : the ones whose two faces have no arm of their own
 // (with an arm on one of the faces, the carve slots join that arm's trough instead, see the slots in generateShellGeometry)
@@ -687,6 +801,8 @@ function generateShellGeometry(mask, settings)
     const builder = createMeshBuilder();
     const radius = settings.gutterRadius;
     const ring = generateChannelCrossSection(radius, settings.segments, "gutter");
+    // the arms that run into a rounded edge and the carves of a rounded edge are left out (the rounding removes the edge they would exit through), every other arm is kept
+    mask = getMaskWithoutRoundedEdgeBits(mask, settings.roundedEdges);
 
     // #region early return
     // a ring that could not be made has already been reported ; the plain cube is returned
@@ -712,6 +828,7 @@ function generateShellGeometry(mask, settings)
     // the cross-section at a cube edge : the groove's half-circle, or with trough a rectangle as wide as the slot and as deep as the trough
     // the trough's profile : a vertical wall down to wallDepth, a slope in to the flat floor at the full depth (the radius), which is floorInset narrower on each side
     // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
+    const roundRadius = Math.min(settings.roundRadius, 0.5 - radius);
     const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
     const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
     // points that coincide are dropped, so a profile without a slope is the plain rectangle
@@ -796,6 +913,8 @@ function generateShellGeometry(mask, settings)
             openingsByFace[face].push(disc);
         }
     }
+    // the rounded edges cut their strips out of the two faces along each edge, and the corner outside the arc out of the two end faces
+    addRoundedEdgeShapes(shapesByFace, settings.roundedEdges, roundRadius, settings.roundSegments, margin);
     // #endregion the shapes of the openings
 
     // #region the faces
@@ -838,6 +957,8 @@ function generateShellGeometry(mask, settings)
         }
     }
     // #endregion the faces
+
+    addRoundedEdgeStrips(builder, settings.roundedEdges, roundRadius, settings.roundSegments);
 
     // #region the troughs
     builder.markGutterStart();

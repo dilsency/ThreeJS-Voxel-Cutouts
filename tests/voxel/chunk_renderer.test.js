@@ -275,3 +275,28 @@ describe("ChunkRenderer, gutter material", () =>
         expect(first).toBe(second);
     });
 });
+
+describe("ChunkRenderer with rounded edges", () =>
+{
+    it("draws a block that asks for a rounded edge as its own mesh, and takes it back into the plain cubes when a neighbour undoes the rounding", () =>
+    {
+        const {scene, world, renderer} = createSetup();
+        world.setBlock(0, 0, 0, 1);
+        world.setRoundedEdges(0, 0, 0, 1 << 4);
+        renderer.rebuildChunk(0, 0, 0);
+        expect(getDrawn(scene).own.length).toBe(1);
+        expect(getDrawn(scene).plainCubeCount).toBe(0);
+
+        // a block above covers the +Y face of the rounded edge
+        world.setBlock(0, 1, 0, 1);
+        renderer.onBlockChanged(0, 1, 0);
+        expect(getDrawn(scene).own.length).toBe(0);
+        expect(getDrawn(scene).plainCubeCount).toBe(2);
+
+        // and removing it brings the rounding back
+        world.setBlock(0, 1, 0, 0);
+        renderer.onBlockChanged(0, 1, 0);
+        expect(getDrawn(scene).own.length).toBe(1);
+        expect(getDrawn(scene).plainCubeCount).toBe(0);
+    });
+});
