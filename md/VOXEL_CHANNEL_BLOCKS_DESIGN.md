@@ -88,6 +88,10 @@ Rendering and flow use a **combined mask**: the block's own base mask, combined 
 - **Unifying rule (call):** every gutter link happens at an edge line shared by 4 cells; classify by which of
   the 4 are solid. Flat pair = flush link, 1 solid = convex, 3 solid = concave, 0 or 4 = nothing. Two cells
   solid on a diagonal (blocks touching only along an edge, "saddle") = **no connection (call)**.
+  **Update 2026-12-06 (decided by the user):** a notch that exits through the shared edge of a saddle opens a see-through
+  gap along the line. So each block of a saddle leaves out the arms that exit through that edge (the two arms through the
+  edge, the same ones a rounded edge leaves out), whatever the diagonal block has, even when it is plain. A ramp is not possible there: it is carved from solid material, and a
+  saddle has two air cells. With a solid block in one of the two cells between, it is not a saddle (the edge is concave or flush).
 - **Tube on a covered face (call):** joins the neighbour's tube if it also has one; otherwise it is a dead end.
 
 ## 5b. Rounded block variants (decided with the user; first version built)

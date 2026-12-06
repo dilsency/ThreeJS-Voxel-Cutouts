@@ -2,7 +2,7 @@ import {describe, it, expect} from "vitest";
 import {World} from "../../classes/voxel/world.js";
 import {computeCombinedMask} from "../../classes/voxel/combined_mask.js";
 import {getArmBitIndex, getMaskWithBit, hasBit, getCarveBitIndex} from "../../classes/voxel/mask.js";
-import {FACE_NORMALS, getEdgeIndex, getArmIndexFor} from "../../classes/voxel/cube_topology.js";
+import {FACE_NORMALS, EDGES, getEdgeIndex, getArmIndexFor} from "../../classes/voxel/cube_topology.js";
 
 // faces : 0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z
 const maskWithArms = (arms) => arms.reduce((mask, [face, arm]) => getMaskWithBit(mask, getArmBitIndex(face, arm), true), 0n);
@@ -80,7 +80,8 @@ describe("computeCombinedMask, covered faces", () =>
     it("is not covered by a block that only touches along an edge or a corner", () =>
     {
         const world = new World();
-        const mask = maskWithArms([[0, 0], [2, 0], [4, 0]]);
+        // none of these arms exits through the edge toward the block at (1, 1, 0)
+        const mask = maskWithArms([[0, 1], [2, 1], [4, 1]]);
         world.setBlock(0, 0, 0, 1);
         world.setBaseMask(0, 0, 0, mask);
         world.setBlock(1, 1, 0, 1);
@@ -236,6 +237,96 @@ describe("computeCombinedMask, concave carve bit", () =>
                     expect(hasBit(combined, getCarveBitIndex(edge))).toBe(edge === getEdgeIndex(faceF, faceG));
                 }
             }
+        }
+    });
+});
+
+describe("computeCombinedMask, saddle", () =>
+{
+    // two blocks that touch only along an edge : this block at the origin and the diagonal one at the other side of the edge between faces f and g
+    // the arm on face a toward face b exits through the edge between them
+    const armToward = (face, target) => [face, getArmIndexFor(face, target)];
+    const hasArm = (mask, [face, arm]) => hasBit(mask, getArmBitIndex(face, arm));
+    const placePair = (faceF, faceG, ownArms, diagonalArms) =>
+    {
+        const world = new World();
+        const diagonal = [0, 1, 2].map((axis) => FACE_NORMALS[faceF][axis] + FACE_NORMALS[faceG][axis]);
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, maskWithArms(ownArms));
+        world.setBlock(...diagonal, 1);
+        world.setBaseMask(...diagonal, maskWithArms(diagonalArms));
+        return {world, diagonal};
+    };
+    // the edge between the +X face (0) and the +Y face (2), with the diagonal block at (1, 1, 0)
+    const ownLip = [armToward(2, 0), armToward(0, 2)];
+    const diagonalDown = [armToward(1, 3)];
+
+    it("leaves out the arms through the shared edge on both blocks when both have one", () =>
+    {
+        const {world, diagonal} = placePair(0, 2, ownLip, diagonalDown);
+        const own = computeCombinedMask(world, 0, 0, 0);
+        const other = computeCombinedMask(world, ...diagonal);
+        for(const arm of ownLip){expect(hasArm(own, arm)).toBe(false);}
+        for(const arm of diagonalDown){expect(hasArm(other, arm)).toBe(false);}
+    });
+
+    it("leaves out the arms even when the diagonal block has no arm through the edge", () =>
+    {
+        const {world} = placePair(0, 2, ownLip, []);
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
+    });
+
+    it("leaves out the arms even when the diagonal block is plain or has arms elsewhere", () =>
+    {
+        const elsewhere = [armToward(1, 5), armToward(5, 1)];
+        const {world, diagonal} = placePair(0, 2, ownLip, elsewhere);
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
+        expect(computeCombinedMask(world, ...diagonal)).toBe(maskWithArms(elsewhere));
+    });
+
+    it("needs only one arm through the edge on each side", () =>
+    {
+        const {world, diagonal} = placePair(0, 2, [armToward(2, 0)], [armToward(3, 1)]);
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
+        expect(computeCombinedMask(world, ...diagonal)).toBe(0n);
+    });
+
+    it("keeps the arms that do not exit through the shared edge", () =>
+    {
+        const kept = [armToward(4, 0), armToward(2, 4)];
+        const {world, diagonal} = placePair(0, 2, [...ownLip, ...kept], [...diagonalDown, armToward(5, 1)]);
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(maskWithArms(kept));
+        expect(computeCombinedMask(world, ...diagonal)).toBe(maskWithArms([armToward(5, 1)]));
+    });
+
+    it("does not apply when a solid block fills one of the two cells between them", () =>
+    {
+        // the block at (0, 1, 0) is above the first one : the arm on the +Y face is covered, but the one on the +X face is not
+        const {world} = placePair(0, 2, ownLip, diagonalDown);
+        world.setBlock(0, 1, 0, 1);
+        expect(hasArm(computeCombinedMask(world, 0, 0, 0), armToward(0, 2))).toBe(true);
+    });
+
+    it("never changes the base masks, and brings the arms back when the diagonal block goes", () =>
+    {
+        const {world, diagonal} = placePair(0, 2, ownLip, diagonalDown);
+        computeCombinedMask(world, 0, 0, 0);
+        expect(world.getBaseMask(0, 0, 0)).toBe(maskWithArms(ownLip));
+        world.setBlock(...diagonal, 0);
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(maskWithArms(ownLip));
+    });
+
+    it("works for each of the 12 edges", () =>
+    {
+        for(let edge = 0; edge < 12; edge++)
+        {
+            const [faceF, faceG] = EDGES[edge];
+            // an arm on each side that exits through the shared edge : the diagonal block's faces are opposite to f and g
+            const own = [armToward(faceF, faceG)];
+            const other = [armToward(faceG ^ 1, faceF ^ 1)];
+            const {world, diagonal} = placePair(faceF, faceG, own, other);
+            expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
+            expect(computeCombinedMask(world, ...diagonal)).toBe(0n);
         }
     });
 });

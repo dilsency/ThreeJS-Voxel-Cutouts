@@ -2,13 +2,15 @@
 
 Things that surprised us, or that will surprise the next person. Each entry says what happens, why, and what to do. Add to it when something bites. The design is in `VOXEL_CHANNEL_BLOCKS_DESIGN.md`, the task order in `VOXEL_CHANNEL_BLOCKS_PLAN.md`.
 
-## Known and accepted
+## Rules that were added after something looked wrong
 
-### Blocks that touch only along an edge (the diagonal, "saddle" case) get an opening at the shared edge
+### Blocks that touch only along an edge (the diagonal, "saddle" case)
 
-- **What:** two solid blocks diagonal to each other, with air in the two cells between them, touch only along the edge line. If both have troughs that exit through that edge (say a lip on the lower block, a trough going down the upper block's side), the troughs open onto the same edge line and just end there, with the background showing past the opening. The user expected either a ramp there, or no support for the case. ("Hole" here means that opening, not a gap in the mesh: the generator's meshes are closed.)
-- **What the design says:** a saddle is "no connection" (design section 4, the unifying rule). Nothing connects the two blocks' troughs, and no ramp is built there: a ramp is carved from solid material, and a saddle has none (two cells are air).
-- **Decided (2026-12-06): leave it as it is.** A diagonal pair with air in both cells between is expected to be rare in a generated world, so the opening is accepted. Leaving out the arms that exit through a saddle edge was considered and not chosen: an arm is a whole trough from the center to the edge and cannot be shortened, so that would remove the lip and the downward trough entirely. A ramp is not possible either, as there is no solid material at that corner. Found with the randomize keys. To see it: a lower block at (4, 0, 0) with an arm on its +Y face toward +X and an arm on its +X face toward +Y, and an upper block at (5, 1, 0) with an arm on its -X face toward -Y.
+- **What looked wrong:** two solid blocks diagonal to each other, with air in the two cells between them, touch only along the edge line. A trough that exits through that edge (say a lip on the lower block or a trough going down the upper block's side) opens a see-through gap along the line, with the background showing in it, even when the other block is plain. Found with the randomize keys.
+- **The rule (decided 2026-12-06):** each block of a saddle leaves out the arms that exit through the shared edge, whatever the diagonal block has. These are the two arms through the edge, the same ones a rounded edge leaves out. See `computeCombinedMask` in `combined_mask.js`.
+- **What it costs:** an arm is a whole trough from the center to the edge and cannot be shortened, so leaving it out removes that trough from the face entirely. The base masks are not changed, so the troughs come back when the diagonal block goes.
+- **Why not a ramp:** a ramp is carved from solid material at an inside corner, where three of the four cells around the edge are solid. A saddle has two air cells, so there is nothing to cut into. With a solid block in one of the two cells between, it is not a saddle: the edge is concave or flush, and the other rules apply.
+- **To see it:** a block at (4, 0, 0) with an arm on its +Y face toward +X, and a block at (5, 1, 0), plain or not. The arm disappears while the diagonal block is there.
 
 ## Geometry
 
