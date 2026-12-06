@@ -262,7 +262,7 @@ describe("ChunkRenderer, gutter material", () =>
         world.setBlock(0, 0, 0, 1);
         world.setBaseMask(0, 0, 0, armMask(4, 1));
         renderer.rebuildChunk(0, 0, 0);
-        expect(getDrawn(scene).own[0].material).toEqual([faceMaterial, gutterMaterial]);
+        expect(getDrawn(scene).own[0].material).toEqual([faceMaterial, gutterMaterial, gutterMaterial, gutterMaterial, gutterMaterial]);
     });
 
     it("uses the one material for both when no gutter material is given", () =>

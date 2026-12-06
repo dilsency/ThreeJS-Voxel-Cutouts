@@ -1,11 +1,11 @@
 import * as THREE from "three";
-import {generateBlockGeometry} from "./block_geometry.js";
+import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./block_geometry.js";
 import {affectedBlocks} from "./affected_neighbours.js";
 import {computeCombinedMask} from "./combined_mask.js";
 
 // draws every triangle edge on top of the solid blocks, to see the real mesh
 // also read by main.js : the solid material is pushed back a little in depth only while this is on
-export const SHOW_WIREFRAME = false;
+export const SHOW_WIREFRAME = true;
 
 export class ChunkRenderer
 {
@@ -15,6 +15,7 @@ export class ChunkRenderer
     #cache;
     #material;
     #gutterMaterial;
+    #rampMaterial;
     // "x,y,z" -> THREE.Mesh : one mesh per block with a base mask
     #blockMeshes = new Map();
     // "cx,cy,cz" -> Set of "x,y,z" : the blocks of that chunk that have a mesh of their own
@@ -28,14 +29,24 @@ export class ChunkRenderer
     // #endregion privates
 
     // #region construct
-    // material is for the cube faces, gutterMaterial (the same one when left out) for the walls, slopes and floors of the gutters
-    constructor(scene, world, cache, material, gutterMaterial = material)
+    // material is for the cube faces, gutterMaterial (the same one when left out) for the walls, slopes and floors of the gutters, rampMaterial (the gutter's when left out) for the ramps of concave corners
+    constructor(scene, world, cache, material, gutterMaterial = material, rampMaterial = gutterMaterial)
     {
         this.#scene = scene;
         this.#world = world;
         this.#cache = cache;
         this.#material = material;
         this.#gutterMaterial = gutterMaterial;
+        // each face of a ramp has a material of its own (the groups 2 and up), a darker shade of the ramp material along the ramp, so that the faces' angles can be told apart whatever the light does
+        // when the ramp material is the gutter's, there is nothing to tell apart and the one material is used for all of them
+        const faces = Math.max(1, Math.round(DEFAULT_GEOMETRY_OPTIONS.rampSegments));
+        this.#rampMaterial = Array.from({length: faces}, (_, face) =>
+        {
+            if(rampMaterial === gutterMaterial){return rampMaterial;}
+            const shaded = rampMaterial.clone();
+            shaded.color.multiplyScalar(1 - 0.5 * face / Math.max(1, faces - 1));
+            return shaded;
+        });
     }
     // #endregion construct
 
@@ -120,7 +131,7 @@ export class ChunkRenderer
     #addBlockMesh(x, y, z, mask, chunkKey)
     {
         const blockKey = x + "," + y + "," + z;
-        const mesh = new THREE.Mesh(generateBlockGeometry(mask), [this.#material, this.#gutterMaterial]);
+        const mesh = new THREE.Mesh(generateBlockGeometry(mask), [this.#material, this.#gutterMaterial, ...this.#rampMaterial]);
         mesh.position.set(x, y, z);
         if(SHOW_WIREFRAME)
         {

@@ -729,7 +729,7 @@ describe("generateBlockGeometry with trough : the carve bits (the concave corner
 
     it("gives the ramp as many faces as asked, and stays closed", () =>
     {
-        for(const rampSegments of [2, 4, 6])
+        for(const rampSegments of [1, 2, 3, 4, 5, 6])
         {
             const geometry = generateBlockGeometry(carveMask(0), {...options, rampSegments});
             for(const count of getEdgeUseCounts(geometry).values())
@@ -737,6 +737,33 @@ describe("generateBlockGeometry with trough : the carve bits (the concave corner
                 expect(count).toBe(2);
             }
         }
+    });
+
+    it("puts only the ramp's faces in the groups from the third on, one group for each face", () =>
+    {
+        const geometry = generateBlockGeometry(carveMask(0), options);
+        const normal = geometry.getAttribute("normal");
+        const index = geometry.getIndex();
+        const groups = geometry.groups.filter((group) => group.materialIndex >= 2);
+        expect(groups.map((group) => group.materialIndex)).toEqual([2, 3, 4]);
+        const angles = [];
+        for(const group of groups)
+        {
+            const vertex0 = index.getX(group.start);
+            for(let i = group.start; i < group.start + group.count; i++)
+            {
+                const vertex = index.getX(i);
+                expect(normal.getX(vertex)).toBeGreaterThan(0.01);
+                expect(normal.getY(vertex)).toBeGreaterThan(0.01);
+                expect(Math.abs(normal.getZ(vertex))).toBeLessThan(1e-6);
+                expect(normal.getX(vertex)).toBeCloseTo(normal.getX(vertex0), 6);
+            }
+            angles.push(Math.round(Math.atan2(normal.getY(vertex0), normal.getX(vertex0)) * 180 / Math.PI));
+        }
+        // numbered from the floor trough's side : the face next to the floor is the steepest from the wall's point of view
+        expect(angles).toEqual([75, 45, 15]);
+        // no ramp, no third group
+        expect(generateBlockGeometry(0n, options).groups.some((group) => group.materialIndex >= 2)).toBe(false);
     });
 
     it("keeps the box pocket when one of the corner's faces has an arm of its own, and stays closed", () =>
@@ -793,6 +820,6 @@ describe("generateBlockGeometry groups : cube faces and gutter, for two material
     it("has groups for a carve-only mask too", () =>
     {
         const geometry = generateBlockGeometry(1n << 30n, {style: "trough"});
-        expect(geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1]);
+        expect(geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1, 2, 3, 4]);
     });
 });

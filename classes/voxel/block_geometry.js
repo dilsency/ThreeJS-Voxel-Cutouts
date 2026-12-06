@@ -9,8 +9,8 @@ import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 2 };
-// rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (an even number, at least 2 ; each half gets half of them)
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3 };
+// rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (at least 1 ; with an odd number the middle face crosses the mitre line, so it is built as two coplanar pieces, one per half)
 // the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
 
 // the ring of 2D points describing a channel sliced across
@@ -93,6 +93,9 @@ function createMeshBuilder()
     const positions = [];
     const normals = [];
     const indices = [];
+    // the material group of each triangle, in the order they were added
+    const triangleGroups = [];
+    let currentGroup = 0;
 
     function addVertex(position, normal)
     {
@@ -122,14 +125,20 @@ function createMeshBuilder()
         {
             indices.push(a, b, c);
         }
+        triangleGroups.push(currentGroup);
     }
 
     // everything added from here on is gutter : the walls, slopes and floors of the troughs, drawn with the second material
     // what was added before it (the cube faces) uses the first material
-    let gutterStart = null;
     function markGutterStart()
     {
-        gutterStart = indices.length;
+        currentGroup = 1;
+    }
+
+    // the triangles added from here on use another group (and material) : 2 and up are the faces of the ramps of concave corners (2 + the face's number along the ramp), 1 the rest of the gutter
+    function setGroup(group)
+    {
+        currentGroup = group;
     }
 
     function toBufferGeometry()
@@ -137,15 +146,23 @@ function createMeshBuilder()
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-        geometry.setIndex(indices);
-        // group 0 : the cube faces (material 0), group 1 : the gutter (material 1) ; a mesh with an array of materials draws only what its groups cover
-        const faceEnd = gutterStart ?? indices.length;
-        if(faceEnd > 0){geometry.addGroup(0, faceEnd, 0);}
-        if(indices.length > faceEnd){geometry.addGroup(faceEnd, indices.length - faceEnd, 1);}
+        // group 0 : the cube faces (material 0), group 1 : the gutter (material 1), groups 2 and up : the faces of the ramps, one group each, counted from the floor trough's side ; a mesh with an array of materials draws only what its groups cover
+        // the index list is put in group order, a group being a range of it
+        const sorted = [];
+        for(let group = 0; group <= Math.max(...triangleGroups, 1); group++)
+        {
+            const start = sorted.length;
+            for(let i = 0; i < triangleGroups.length; i++)
+            {
+                if(triangleGroups[i] === group){sorted.push(indices[i * 3], indices[i * 3 + 1], indices[i * 3 + 2]);}
+            }
+            if(sorted.length > start){geometry.addGroup(start, sorted.length - start, group);}
+        }
+        geometry.setIndex(sorted);
         return geometry;
     }
 
-    return {addVertex, addTriangle, markGutterStart, toBufferGeometry};
+    return {addVertex, addTriangle, markGutterStart, setGroup, toBufferGeometry};
 }
 
 function cross(a, b)
@@ -533,13 +550,23 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampS
 
     // the ramp's polyline, in one half's (t, s) coordinates : points on the circle of the gutter radius around the crease, from the mitre line (t = s) to the entrance (t = 0, s = radius)
     // rampPoints[0] is on the mitre line, the last one is at the entrance ; s grows along the list
-    const halfSegments = Math.max(1, Math.round(rampSegments / 2));
+    // the polyline has rampSegments flat pieces over the whole quarter circle, so an odd count has a piece that crosses the mitre line : each half then starts at the point where that piece meets the line (its midpoint, by symmetry)
+    const pieces = Math.max(1, Math.round(rampSegments));
+    const rampSegmentsTotal = pieces;
     const rampPoints = [];
-    for(let i = 0; i <= halfSegments; i++)
+    for(let i = 0; i <= pieces; i++)
     {
-        const angle = Math.PI / 4 + (Math.PI / 4) * i / halfSegments;
-        rampPoints.push(i === 0 ? [radius * Math.SQRT1_2, radius * Math.SQRT1_2] : (i === halfSegments ? [0, radius] : [radius * Math.cos(angle), radius * Math.sin(angle)]));
+        const angle = Math.PI / 2 - (Math.PI / 2) * i / pieces;
+        if(angle > Math.PI / 4 + 1e-9)
+        {
+            rampPoints.push(i === 0 ? [0, radius] : [radius * Math.cos(angle), radius * Math.sin(angle)]);
+            continue;
+        }
+        const [t, s] = rampPoints[rampPoints.length - 1];
+        rampPoints.push(Math.abs(angle - Math.PI / 4) < 1e-9 ? [radius * Math.SQRT1_2, radius * Math.SQRT1_2] : [(t + s) / 2, (t + s) / 2]);
+        break;
     }
+    rampPoints.reverse();
     const mitreDepth = rampPoints[0][1];
     // where the ramp is, at a profile depth s (at least the mitre's) : the t along the polyline
     const getRampT = (s) =>
@@ -625,6 +652,9 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampS
             // a piece that crosses the profile's wall depth gets a corner there on both sides, matching the side walls
             for(let i = 0; i < rampPoints.length - 1; i++)
             {
+                // the face's number along the whole quarter circle, from the entrance of the half that follows the depth below face B (the floor trough's) ; the other half counts back from the other end, so the two pieces of a face that crosses the mitre line agree
+                const pieceCount = rampPoints.length - 1;
+                builder.setGroup(2 + (profileIsB ? pieceCount - 1 - i : rampSegmentsTotal - pieceCount + i));
                 const [ta, sa] = rampPoints[i];
                 const [tb, sb] = rampPoints[i + 1];
                 const levels = [sa];
@@ -640,6 +670,7 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampS
                 }
                 addPolygon(corners, toNormal(-(sb - sa), tb - ta, 0));
             }
+            builder.setGroup(1);
         }
     }
 }
