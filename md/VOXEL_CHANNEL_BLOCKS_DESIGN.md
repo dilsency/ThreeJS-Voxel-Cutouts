@@ -110,6 +110,18 @@ rounded for aesthetic variety.
   walk on. Two rounded blocks side by side leave a small groove at the seam, which is the intended look.
 - **Not built yet:** there is no variant system and no rounded geometry in the project.
 
+### How one rounded edge would be built (call, discussed with the user)
+
+Example: the edge shared by the +Y face and the -X face (the pair of faces 1 and 2 in `EDGES`), which runs along Z.
+
+- **The shape:** the sharp 90 degree corner is replaced by a quarter circle of some radius (say 0.1), centred that far in from both faces. The +Y face and the -X face each lose a strip of that width along the edge, and a curved strip of a few narrow flat faces goes between them, as the ramp's polyline does.
+- **In the generator:** faces are already squares with shapes cut out by polygon clipping. The rounding is one more cut shape: the strip along the edge on the two faces it touches, and the corner region outside the arc on the two end faces (+Z and -Z), whose outline gets the quarter circle instead of a sharp point.
+- **Closedness:** the arc's vertices must come from one formula, shared by the end faces and the curved strip, so the mesh stays closed (the same care as at the ramps).
+- **Shading:** the ramp is faceted on purpose so its angles show. A rounded edge should look smooth, so the strip's vertices get normals that follow the circle. With three or four segments that reads as a true round edge.
+- **Where it is stored:** the block variant holds a set of rounded edges, indexed like `EDGES`. It is passed to the generator as an extra input and is part of the mesh cache key, so a rounded and a plain block never share a mesh. With the rotation system, one canonical rounded edge could be rotated into the other positions instead of generating each.
+- **Interactions:** arms and carve bits are ignored on a rounded block (above). Collision is unchanged (section 8b2). A solid neighbour hides the covered face but not the bevel, so a small groove shows at the seam, which is the intended look; suppressing rounding where the faces are covered would be a separate rule, not decided.
+- **Left for later:** two rounded edges meeting at a corner need a small corner patch (a piece of a sphere) to close the gap. A single rounded edge does not.
+
 ## 6. Geometry (call, except where noted)
 
 Generate block meshes lazily from the combined mask and cache them. Never hand-author.
