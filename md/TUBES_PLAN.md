@@ -10,7 +10,7 @@
 
 **Spec:** `md/TUBES_DESIGN.md` (approved 2026-12-07).
 
-**Status (2026-12-07): all tasks built, 236 tests.**
+**Status (2026-12-07): all tasks built, 241 tests.**
 
 **Later, not in this plan (decided 2026-12-07):** drawing all tubes of a chunk on top of everything is a separate overlay, independent of the blocks and of the mesh cache: one object per chunk, built from the tube bits (later from the channel graph), with a material that has `depthTest: false` and a high `renderOrder`. The tube shaft in the block mesh stays an ordinary part of the gutter group, so nothing here prepares for it.
 

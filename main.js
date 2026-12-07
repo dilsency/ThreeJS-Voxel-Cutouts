@@ -12,6 +12,7 @@ import {getArmBitIndex, getMaskWithBit, getRandomBaseMask, getTubeBitIndex} from
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./classes/voxel/block_geometry.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
+import {TunnelOverlay} from "./classes/voxel/tunnel_overlay.js";
 import {EDGES} from "./classes/voxel/cube_topology.js";
 
 // bare minimum
@@ -30,6 +31,8 @@ var controls;
 var world;
 var meshCache;
 var chunkRenderer;
+// the x-ray view of the tunnels of the chunk the camera is in, drawn on top of everything ; switched on in the settings panel
+var tunnelOverlay;
 // the generator's settings, changed live by the settings panel (see initSettingsPanel)
 var geometrySettings = {...DEFAULT_GEOMETRY_OPTIONS};
 
@@ -148,6 +151,7 @@ function init()
         const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, vertexColors: true, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
+        tunnelOverlay = new TunnelOverlay(world);
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
         // the world starts empty, so press T first to make blocks, or place one : voxel.world.setBlock(1, 0, 0, 1); voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
@@ -244,12 +248,13 @@ function init()
         function rebuildChunkAndBorders(cx, cy, cz)
         {
             chunkRenderer.rebuildChunk(cx, cy, cz);
+            tunnelOverlay.refresh();
             for(const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]])
             {
                 chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
             }
         }
-        window.voxel = {scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges, randomizeChunkTubes};
+        window.voxel = {tunnelOverlay, scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges, randomizeChunkTubes};
 
         // TEMPORARY : keys that randomize chunk (0, 0, 0)
         //   R : the arm masks of all blocks
@@ -295,6 +300,8 @@ function init()
         gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);
         gutter.add(geometrySettings, "troughInsetFraction", 0, 0.7, 0.05).onChange(apply);
         const tubes = gui.addFolder("Tubes");
+        // the x-ray view : the tunnels of the chunk the camera is in, as plain pipes drawn on top of everything
+        tubes.add({showTunnels: false}, "showTunnels").name("show tunnels (x-ray)").onChange((enabled) => { tunnelOverlay.setEnabled(enabled); });
         tubes.add(geometrySettings, "tubeRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (tube alone)").onChange(apply);
         tubes.add(geometrySettings, "funnelRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (with trough)").onChange(apply);
         tubes.add(geometrySettings, "tubeTaper", 0, 0.9, 0.05).name("taper (narrower at the bottom)").onChange(apply);
@@ -338,8 +345,20 @@ function update()
     //
     controls.update();
 
+    // the tunnels follow the chunk the camera orbits around (its target) : orbiting moves the camera itself across chunk borders, and the tunnels must not vanish then
+    tunnelOverlay.update(controls.target);
+
     // must be last
+    // the tunnels are a second pass : the depth buffer is cleared, so they are always on top of the blocks, and they still hide each other
+    renderer.autoClear = true;
     renderer.render(scene, camera);
+    if(tunnelOverlay.enabled)
+    {
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(tunnelOverlay.scene, camera);
+        renderer.autoClear = true;
+    }
 }
 
 function resizeRendererToMatchDisplaySize(renderer)
