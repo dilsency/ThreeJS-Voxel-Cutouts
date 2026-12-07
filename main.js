@@ -8,7 +8,7 @@ import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GUI} from "three/addons/libs/lil-gui.module.min.js";
 // voxel
 import {World} from "./classes/voxel/world.js";
-import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel/mask.js";
+import {getArmBitIndex, getMaskWithBit, getRandomBaseMask, getTubeBitIndex} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./classes/voxel/block_geometry.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
@@ -144,8 +144,8 @@ function init()
         // the solid surface is pushed back a little in depth, so the wireframe lines on top of it do not flicker
         // this only changes the depth test, never the vertex data ; it is only needed while the wireframe is shown
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
-        // the gutters (the walls, slopes and floors inside the cutouts) get their own color, to tell them from the cube faces
-        const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+        // the gutters (the walls, slopes and floors inside the cutouts) get their own color, to tell them from the cube faces ; vertexColors lets the inside of tubes darken with depth (every generated geometry has a color attribute, 1 everywhere else)
+        const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, vertexColors: true, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
 
@@ -220,6 +220,26 @@ function init()
             return positions.length;
         }
 
+        // gives every solid block of a chunk random tube bits (one per face), keeping its arms, then redraws the chunk once
+        // tubeChance is the chance of each of the 6 faces of each block ; a tube only shows on a face that is not covered (see combined mask)
+        function randomizeChunkTubes(cx, cy, cz, tubeChance = 0.3)
+        {
+            const positions = [];
+            world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });
+            for(const [x, y, z] of positions)
+            {
+                let mask = world.getBaseMask(x, y, z);
+                for(let face = 0; face < 6; face++)
+                {
+                    const bit = 1n << BigInt(getTubeBitIndex(face));
+                    mask = Math.random() < tubeChance ? (mask | bit) : (mask & ~bit);
+                }
+                world.setBaseMask(x, y, z, mask);
+            }
+            rebuildChunkAndBorders(cx, cy, cz);
+            return positions.length;
+        }
+
         // rebuilds a chunk and the six chunks around it : a block at the border looks at its neighbour in the next chunk, and that one can have changed
         function rebuildChunkAndBorders(cx, cy, cz)
         {
@@ -229,12 +249,13 @@ function init()
                 chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
             }
         }
-        window.voxel = {camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges};
+        window.voxel = {scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges, randomizeChunkTubes};
 
         // TEMPORARY : keys that randomize chunk (0, 0, 0)
         //   R : the arm masks of all blocks
         //   T : which cells are solid and which are air
         //   E : the rounded edges of all blocks
+        //   Y : the tubes of all blocks (press T first, there are no blocks at the start)
         // they are ignored while a modifier is held, so that the browser's own shortcuts (Ctrl+R or Cmd+R reloads the page) still work, and when the key is held down
         window.addEventListener("keydown", (event) =>
         {
@@ -242,6 +263,7 @@ function init()
             if(event.code === "KeyR"){randomizeChunk(0, 0, 0);}
             else if(event.code === "KeyT"){randomizeChunkSolidity(0, 0, 0);}
             else if(event.code === "KeyE"){randomizeChunkRoundedEdges(0, 0, 0);}
+            else if(event.code === "KeyY"){randomizeChunkTubes(0, 0, 0);}
         });
     }
 
@@ -271,9 +293,11 @@ function init()
         const gutter = gui.addFolder("Gutters");
         gutter.add(geometrySettings, "gutterRadius", 0.02, 0.2, 0.01).onChange(apply);
         gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);
-        gutter.add(geometrySettings, "troughInsetFraction", 0, 0.9, 0.05).onChange(apply);
+        gutter.add(geometrySettings, "troughInsetFraction", 0, 0.7, 0.05).onChange(apply);
         const tubes = gui.addFolder("Tubes");
-        tubes.add(geometrySettings, "tubeRadiusFactor", 1, 4, 0.1).name("tubeRadius x gutter").onChange(apply);
+        tubes.add(geometrySettings, "tubeRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (tube alone)").onChange(apply);
+        tubes.add(geometrySettings, "funnelRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (with trough)").onChange(apply);
+        tubes.add(geometrySettings, "tubeTaper", 0, 0.9, 0.05).name("taper (narrower at the bottom)").onChange(apply);
         tubes.add(geometrySettings, "shaftDepth", 0.05, 0.3, 0.01).onChange(apply);
         const lip = gui.addFolder("Lip (outside edge)");
         lip.add(geometrySettings, "lipRadius", 0, 0.3, 0.01).onChange(apply);

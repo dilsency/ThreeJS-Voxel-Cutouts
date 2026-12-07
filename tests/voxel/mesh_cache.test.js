@@ -4,7 +4,7 @@ import {MeshCache} from "../../classes/voxel/mesh_cache.js";
 import {canonicalize, rotateMask, rotationMatrix, ROTATION_COUNT} from "../../classes/voxel/rotations.js";
 import {EDGES} from "../../classes/voxel/cube_topology.js";
 import {getRoundedEdgeList, getMaskWithoutRoundedEdgeBits} from "../../classes/voxel/rounded_edges.js";
-import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask, getTubeBitIndex} from "../../classes/voxel/mask.js";
 import {generateBlockGeometry} from "../../classes/voxel/block_geometry.js";
 import {createSeededRandom} from "./seeded_random.js";
 
@@ -31,6 +31,17 @@ describe("MeshCache", () =>
         const cache = new MeshCache(generator);
         const first = cache.get(oneArm);
         const second = cache.get(rotateMask(oneArm, 13));
+        expect(second.geometry).toBe(first.geometry);
+        expect(calls.length).toBe(1);
+    });
+
+    it("gives two rotations of a mask with tubes the same geometry, and calls the generator once", () =>
+    {
+        const {generator, calls} = makeCountingGenerator();
+        const cache = new MeshCache(generator);
+        const tubes = getMaskWithBit(getMaskWithBit(oneArm, getTubeBitIndex(0), true), getTubeBitIndex(3), true);
+        const first = cache.get(tubes);
+        const second = cache.get(rotateMask(tubes, 17));
         expect(second.geometry).toBe(first.geometry);
         expect(calls.length).toBe(1);
     });

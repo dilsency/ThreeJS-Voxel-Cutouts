@@ -1,6 +1,6 @@
 # Tubes: short design (2026-12-07)
 
-Status: waiting for approval. Nothing is built yet. Background: `VOXEL_CHANNEL_BLOCKS_DESIGN.md`, "Type B, tube".
+Status: built (2026-12-07): straight cylinder entrance (also cut into troughs where arms share the face), depth shading to black, two radius sliders, panel, Y key. Background: `VOXEL_CHANNEL_BLOCKS_DESIGN.md`, "Type B, tube".
 
 ## Intent
 

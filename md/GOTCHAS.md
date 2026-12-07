@@ -41,6 +41,16 @@ Things that surprised us, or that will surprise the next person. Each entry says
 - **Cached geometries are shared. Never dispose one.** The renderer frees only what it owns (the instance buffers).
 - **`rebuildChunk` redraws only that chunk.** A block at a chunk border looks at its neighbour in the next chunk. Use `onBlockChanged` (it rebuilds every chunk the change can touch), or rebuild the six surrounding chunks after filling a chunk in bulk, as the randomize keys do.
 
+## Tubes
+
+- **A tube bit is a request, like an arm.** It means "a tube on this face" for the channel graph. The block mesh only draws its entrance. A face with a tube and nothing else cut into it gets a straight cylinder of the tube radius from the face down to a flat cap (`shaftDepth` below the gutter radius, default 0.3, stopped 0.02 short of the other shafts). A face with a tube and arms gets the same cylinder (radius `funnelRadiusFactor` x gutter, 1 by default) cut out of its trough: the face's trough triangles are captured, the cylinder is subtracted (`cutCylinderOutOfTrough`, polygon-clipping per triangle, walls partitioned), and the cylinder wall is built under every edge where the trough now ends at the ring. Arms are kept, so things can leave a tube along an arm. There is no core room, so shafts never meet.
+- **Tubes taper** (`tubeTaper`, 0.55 by default, slider in the Tubes folder): the cylinder keeps its radius at the mouth and narrows to (1 - taper) of it at the cap. In a trough the wall starts on the cut ring at the trough surface and narrows from there, so the columns of the wall depend only on their own top point.
+- **Tubes darken with depth through a vertex color attribute.** Every generated geometry has a `color` attribute (1 everywhere except inside tubes: the cylinder wall falls off squared over 6 bands, the cap is 0). Only the gutter material has `vertexColors: true`; the cube-face material and the plain cube have no such attribute, so never turn it on for them (a missing attribute reads as black).
+- **Tube radius is the gutter radius times a factor**: `tubeRadiusFactor` for a tube alone on its face (the cylinder), `funnelRadiusFactor` for a tube on a face that also has arms (the funnel), 1 by default, two sliders for testing, capped at `0.5 - 2*radius` so funnels cannot collide. `roundRadius` is clamped by `0.5 - 1.5*max(radius, tubeRadius)`; larger values made polygon-clipping fail on coincident edges and blanked the whole chunk.
+- **Extreme `troughInsetFraction` (about 0.8 and up) with tubes can leave open edges.** Known limitation of the per-corner inset; keep the slider at 0.7 or below.
+- **A tube on a covered face is not drawn** (the covered-face rule drops it like an arm).
+- **The Y key sets tubes on the solid blocks of chunk (0, 0, 0)**; press T first, the world starts empty.
+
 ## Tools and setup
 
 - **The dev server can miss edits made with `sed -i`.** Vite's file watcher ignores some in-place writes, so the page shows stale geometry. `touch` the file afterwards.

@@ -1070,7 +1070,7 @@ describe("generateBlockGeometry, roundRadius far above what fits", () =>
 
 describe("generateBlockGeometry with trough : tubes, the funnel", () =>
 {
-    const options = {gutterRadius: 0.1, segments: 4};
+    const options = {gutterRadius: 0.1, segments: 4, tubeTaper: 0};
     const tubeMask = (...faces) => faces.reduce((mask, face) => getMaskWithBit(mask, getTubeBitIndex(face), true), 0n);
     const positionsOf = (geometry) => Array.from({length: geometry.getAttribute("position").count}, (_, i) => [0, 1, 2].map((axis) => geometry.getAttribute("position").getComponent(i, axis)));
 
@@ -1085,20 +1085,51 @@ describe("generateBlockGeometry with trough : tubes, the funnel", () =>
         expectUnitNormals(geometry);
     });
 
-    it("draws a funnel as wide as the tube radius, which is the gutter radius by default : the flat floor reaches the radius minus the inset", () =>
+    it("draws a straight cylinder as wide as the tube radius, which is the gutter radius by default : the same radius from the face down to the cap", () =>
     {
-        // the floor is at z = 0.5 - gutterRadius ; its corners are the polygon pulled in by floorInset (0.05), along the corners' bisectors
-        const corners = options.segments * 2;
+        // a tube with nothing else on its face has no slope and no floor ring : every vertex below the face is at the tube radius
         const reach = (settings) =>
         {
-            const onFloor = positionsOf(generateBlockGeometry(tubeMask(4), settings)).filter(([x, y, z]) => Math.abs(z - (0.5 - (settings.gutterRadius ?? 0.1))) < 1e-6);
-            expect(onFloor.length).toBeGreaterThan(0);
-            return Math.max(...onFloor.map(([x, y]) => Math.hypot(x, y)));
+            const inside = positionsOf(generateBlockGeometry(tubeMask(4), settings)).filter(([x, y, z]) => z < 0.5 - 1e-6 && Math.hypot(x, y) < 0.45);
+            expect(inside.length).toBeGreaterThan(0);
+            const radii = inside.map(([x, y]) => Math.hypot(x, y));
+            return [Math.min(...radii), Math.max(...radii)];
         };
-        expect(reach(options)).toBeCloseTo(0.1 - 0.05 / Math.cos(Math.PI / corners), 5);
-        expect(reach({...options, tubeRadiusFactor: 2.5})).toBeCloseTo(0.25 - 0.05 / Math.cos(Math.PI / corners), 5);
-        // the tube radius follows the gutter radius
-        expect(reach({...options, gutterRadius: 0.12, troughInsetFraction: 0.5})).toBeCloseTo(0.12 - 0.06 / Math.cos(Math.PI / corners), 5);
+        expect(reach(options)[0]).toBeCloseTo(0.1, 5);
+        expect(reach(options)[1]).toBeCloseTo(0.1, 5);
+        expect(reach({...options, tubeRadiusFactor: 2.5})[1]).toBeCloseTo(0.25, 5);
+        expect(reach({...options, gutterRadius: 0.12})[1]).toBeCloseTo(0.12, 5);
+    });
+
+    it("keeps the two radius factors apart : the funnel factor does not change a tube alone, and the tube factor does not change a funnel", () =>
+    {
+        const alone = tubeMask(4);
+        const withArm = getMaskWithBit(alone, getArmBitIndex(4, 0), true);
+        const key = (mask, settings) => JSON.stringify(Array.from(generateBlockGeometry(mask, settings).getAttribute("position").array, (value) => Math.round(value * 1e6)));
+        expect(key(alone, {...options, funnelRadiusFactor: 2})).toBe(key(alone, options));
+        expect(key(withArm, {...options, tubeRadiusFactor: 2})).toBe(key(withArm, options));
+        expect(key(alone, {...options, tubeRadiusFactor: 2})).not.toBe(key(alone, options));
+        expect(key(withArm, {...options, funnelRadiusFactor: 2})).not.toBe(key(withArm, options));
+    });
+
+    it("gets darker with depth : full brightness at the face, pitch black on the cap", () =>
+    {
+        const geometry = generateBlockGeometry(tubeMask(4), {...options, shaftDepth: 0.3});
+        const position = geometry.getAttribute("position");
+        const color = geometry.getAttribute("color");
+        let cap = 0;
+        for(let i = 0; i < position.count; i++)
+        {
+            const z = position.getZ(i);
+            const inTube = Math.hypot(position.getX(i), position.getY(i)) < 0.11;
+            if(!inTube){continue;}
+            if(Math.abs(z - 0.5) < 1e-6 && color.getX(i) === 1){cap++;}
+            if(z < 0.5 - 0.35){expect(color.getX(i)).toBe(0);}
+        }
+        expect(cap).toBeGreaterThan(0);
+        // every vertex has a color, 1 outside the tube
+        const outside = Array.from({length: position.count}, (_, i) => i).filter((i) => Math.hypot(position.getX(i), position.getY(i)) > 0.2);
+        expect(outside.every((i) => color.getX(i) === 1)).toBe(true);
     });
 
     it("is closed for a tube on each face, for every pair of faces, and for all six", () =>
@@ -1148,7 +1179,7 @@ describe("generateBlockGeometry with trough : tubes, the funnel", () =>
 
 describe("generateBlockGeometry with trough : tubes, the shaft", () =>
 {
-    const options = {gutterRadius: 0.1, segments: 4};
+    const options = {gutterRadius: 0.1, segments: 4, tubeTaper: 0};
     const tubeMask = (...faces) => faces.reduce((mask, face) => getMaskWithBit(mask, getTubeBitIndex(face), true), 0n);
     const positionsOf = (geometry) => Array.from({length: geometry.getAttribute("position").count}, (_, i) => [0, 1, 2].map((axis) => geometry.getAttribute("position").getComponent(i, axis)));
     const expectClosed = (geometry) =>
@@ -1165,8 +1196,8 @@ describe("generateBlockGeometry with trough : tubes, the shaft", () =>
         expectClosed(geometry);
         expectUnitCubeBounds(geometry);
         expectUnitNormals(geometry);
-        // the floor is at z = 0.4, the cap shaftDepth (0.15) below it, at z = 0.25
-        const onCap = positionsOf(geometry).filter(([x, y, z]) => Math.abs(z - 0.25) < 1e-6);
+        // the cylinder goes shaftDepth (0.3) below the floor level, but stops 0.02 short of touching the other shafts : the cap is at z = 0.5 - 0.38 = 0.12
+        const onCap = positionsOf(geometry).filter(([x, y, z]) => Math.abs(z - 0.12) < 1e-6);
         expect(onCap.length).toBeGreaterThan(0);
         expect(Math.max(...onCap.map(([x, y]) => Math.hypot(x, y)))).toBeLessThan(0.15);
     });
@@ -1200,10 +1231,51 @@ describe("generateBlockGeometry with trough : tubes, the shaft", () =>
         }
     });
 
+    it("is closed for a tube with any set of arms on its face, at several funnel radii, and no wall of the cylinder is narrower than the funnel radius", () =>
+    {
+        for(const factor of [1, 1.6, 3])
+        {
+            for(let arms = 0; arms < 16; arms++)
+            {
+                let mask = tubeMask(4);
+                for(let arm = 0; arm < 4; arm++)
+                {
+                    if((arms >> arm) & 1){mask = getMaskWithBit(mask, getArmBitIndex(4, arm), true);}
+                }
+                const geometry = generateBlockGeometry(mask, {...options, funnelRadiusFactor: factor});
+                expectClosed(geometry);
+                expectUnitCubeBounds(geometry);
+                if(arms === 0){continue;}
+                // the cap, at the cylinder's depth, is a ring of the funnel radius
+                const capDepth = Math.min(0.1 + 0.3, 0.5 - 0.1 * factor - 0.02);
+                const onCap = positionsOf(geometry).filter(([x, y, z]) => Math.abs(z - (0.5 - capDepth)) < 1e-6);
+                expect(Math.max(...onCap.map(([x, y]) => Math.hypot(x, y)))).toBeCloseTo(0.1 * factor, 5);
+            }
+        }
+    });
+
+    it("tapers : the same radius at the mouth, the cap's radius reduced by the taper, closed with and without arms", () =>
+    {
+        for(const arms of [0, 1, 5])
+        {
+            let mask = tubeMask(4);
+            for(let arm = 0; arm < 4; arm++)
+            {
+                if((arms >> arm) & 1){mask = getMaskWithBit(mask, getArmBitIndex(4, arm), true);}
+            }
+            const geometry = generateBlockGeometry(mask, {...options, tubeTaper: 0.4});
+            expectClosed(geometry);
+            expectUnitNormals(geometry);
+            const capDepth = Math.min(0.1 + 0.3, 0.5 - 0.1 - 0.02);
+            const onCap = positionsOf(geometry).filter(([x, y, z]) => Math.abs(z - (0.5 - capDepth)) < 1e-6);
+            expect(Math.max(...onCap.map(([x, y]) => Math.hypot(x, y)))).toBeCloseTo(0.1 * 0.6, 5);
+        }
+    });
+
     it("keeps the shafts of opposite and adjacent faces apart", () =>
     {
-        // nothing comes closer to the middle than the caps, which are 0.25 from it, and a shaft is narrower than that, so two shafts never touch
+        // nothing comes closer to the middle than the caps, which are 0.12 from it, and a shaft is narrower than that, so two shafts never touch
         const positions = positionsOf(generateBlockGeometry(tubeMask(0, 1, 2, 3, 4, 5), options));
-        expect(Math.min(...positions.map((point) => Math.max(...point.map(Math.abs))))).toBeGreaterThanOrEqual(0.25 - 1e-6);
+        expect(Math.min(...positions.map((point) => Math.max(...point.map(Math.abs))))).toBeGreaterThanOrEqual(0.12 - 1e-6);
     });
 });

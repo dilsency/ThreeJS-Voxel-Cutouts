@@ -10,8 +10,12 @@ import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadiusFactor: 1, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, shaftDepth: 0.15, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+// the wall of a tube's cylinder is drawn in this many bands, each with its own brightness
+const TUBE_SHADE_BANDS = 6;
+
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadiusFactor: 1, funnelRadiusFactor: 1, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, shaftDepth: 0.3, tubeTaper: 0.55, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
 // tubeRadiusFactor : the width of a tube's entrance (the funnel on its face) as a multiple of the gutter radius ; 1 is what the main design says (gutters and tubes share one radius, so the channels line up), and the settings panel moves it for testing ; the entrance is kept two gutter radii short of the cube's edge, and never narrower than the gutters
+// tubeTaper : how much narrower the tube is at its deepest point than at its mouth, as a fraction of the radius (0 is a straight cylinder, 0.55 a cone that ends at 45 percent of the radius)
 // shaftDepth : how far below the floor of a tube's funnel its blind shaft goes (the shaft is kept clear of the shafts of the other faces)
 // lipRadius, lipSegments : the bend where the two troughs of an outside edge meet (an edge with the carve bit and an arm on its faces, see getLipEdges) is rounded : the inside of the bend is a quarter circle of lipRadius, drawn as lipSegments flat pieces ; the radius is kept under 0.5 minus twice the gutter radius
 // roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus one and a half gutter radii, so the rounding stays clear of the arms and the pit
@@ -100,12 +104,15 @@ function createMeshBuilder()
     const indices = [];
     // the material group of each triangle, in the order they were added
     const triangleGroups = [];
+    // a brightness per vertex, 1 for everything but the inside of tubes (which gets darker with depth) ; the gutter material multiplies its color by it
+    const shades = [];
     let currentGroup = 0;
 
-    function addVertex(position, normal)
+    function addVertex(position, normal, shade = 1)
     {
-        positions.push(position[0], position[1], position[2]);
+        positions.push(...position.map((value) => (Math.abs(value) < 1e-12 ? 0 : value)));
         normals.push(normal[0], normal[1], normal[2]);
+        shades.push(shade, shade, shade);
         return positions.length / 3 - 1;
     }
 
@@ -151,6 +158,7 @@ function createMeshBuilder()
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
         geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+        geometry.setAttribute("color", new THREE.Float32BufferAttribute(shades, 3));
         // group 0 : the cube faces (material 0), group 1 : the gutter (material 1), groups 2 and up : the faces of the ramps, one group each, counted from the floor trough's side ; a mesh with an array of materials draws only what its groups cover
         // the index list is put in group order, a group being a range of it
         const sorted = [];
@@ -175,6 +183,312 @@ function cross(a, b)
     return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 // #endregion mesh builder
+
+// #region tube cylinders cut into troughs
+// the triangles of a face's trough, kept apart so that the cylinder of a tube can be cut out of them before they reach the mesh
+function createCapture()
+{
+    const vertices = [];
+    const triangles = [];
+    return {
+        addVertex(position, normal, shade = 1){ vertices.push({p: position, n: normal, s: shade}); return vertices.length - 1; },
+        addTriangle(a, b, c){ triangles.push([vertices[a], vertices[b], vertices[c]]); },
+        triangles: triangles,
+    };
+}
+
+// keeps the part of a convex polygon of vertices ({p, n, s}) where distance(vertex) * sign >= 0, with a tolerance ; positions, normals and shades are interpolated at the cut
+function clipPolygon(polygon, distance, sign, tolerance)
+{
+    const result = [];
+    for(let i = 0; i < polygon.length; i++)
+    {
+        const current = polygon[i];
+        const next = polygon[(i + 1) % polygon.length];
+        const currentDistance = distance(current) * sign;
+        const nextDistance = distance(next) * sign;
+        if(currentDistance >= -tolerance){result.push(current);}
+        if((currentDistance > tolerance && nextDistance < -tolerance) || (currentDistance < -tolerance && nextDistance > tolerance))
+        {
+            const t = currentDistance / (currentDistance - nextDistance);
+            result.push({
+                p: current.p.map((value, k) => value + (next.p[k] - value) * t),
+                n: current.n.map((value, k) => value + (next.n[k] - value) * t),
+                s: current.s + (next.s - current.s) * t,
+            });
+        }
+    }
+    return result;
+}
+
+// the area of a flat polygon in 3D (0 for fewer than 3 corners)
+function getPolygonArea(polygon)
+{
+    let x = 0;
+    let y = 0;
+    let z = 0;
+    for(let i = 0; i < polygon.length; i++)
+    {
+        const a = polygon[i].p;
+        const b = polygon[(i + 1) % polygon.length].p;
+        x += a[1] * b[2] - a[2] * b[1];
+        y += a[2] * b[0] - a[0] * b[2];
+        z += a[0] * b[1] - a[1] * b[0];
+    }
+    return Math.hypot(x, y, z) / 2;
+}
+
+// a triangle of the trough minus the ring, as triangles, or null when it has no area in the (u, v) plane (a wall) or the cut fails
+// the new corners are on the ring or where the ring crosses the triangle's edges ; the depth of a new corner comes from the triangle's plane
+function cutFlatTriangle(triangle, ringPoints, getUV, makePoint, getDepth)
+{
+    const corners = triangle.map((vertex) => getUV(vertex.p));
+    const area = ((corners[1][0] - corners[0][0]) * (corners[2][1] - corners[0][1]) - (corners[1][1] - corners[0][1]) * (corners[2][0] - corners[0][0])) / 2;
+    if(Math.abs(area) < 1e-10){return null;}
+
+    // the plane : depth = a * u + b * v + c
+    const depths = triangle.map((vertex) => getDepth(vertex.p));
+    const determinant = 2 * area;
+    const a = ((depths[1] - depths[0]) * (corners[2][1] - corners[0][1]) - (depths[2] - depths[0]) * (corners[1][1] - corners[0][1])) / determinant;
+    const b = ((corners[1][0] - corners[0][0]) * (depths[2] - depths[0]) - (corners[2][0] - corners[0][0]) * (depths[1] - depths[0])) / determinant;
+    const c = depths[0] - a * corners[0][0] - b * corners[0][1];
+
+    let result;
+    try
+    {
+        result = polygonClipping.difference([[...corners, corners[0]]], [[...ringPoints, ringPoints[0]]]);
+    }
+    catch(error)
+    {
+        return null;
+    }
+
+    const makeVertex = ([u, v]) =>
+    {
+        // a corner of the triangle itself stays exactly where it was
+        const index = corners.findIndex(([cu, cv]) => Math.abs(cu - u) < 1e-12 && Math.abs(cv - v) < 1e-12);
+        if(index >= 0){return triangle[index];}
+        return {p: makePoint(u, v, a * u + b * v + c), n: triangle[0].n, s: triangle[0].s};
+    };
+    const pieces = [];
+    for(const polygon of result)
+    {
+        const rings = polygon.map((points) => ((points[0][0] === points[points.length - 1][0] && points[0][1] === points[points.length - 1][1]) ? points.slice(0, -1) : points));
+        const all = rings.flat();
+        for(const [i, j, k] of THREE.ShapeUtils.triangulateShape(rings[0].map(([u, v]) => new THREE.Vector2(u, v)), rings.slice(1).map((ring) => ring.map(([u, v]) => new THREE.Vector2(u, v)))))
+        {
+            pieces.push([makeVertex(all[i]), makeVertex(all[j]), makeVertex(all[k])]);
+        }
+    }
+    return pieces;
+}
+
+// the trough of a face with a tube : removes everything inside the tube's vertical cylinder (a convex ring of points, in the face's (u, v) plane) from the captured triangles, adds what is left to the builder,
+// then builds the cylinder's wall along every edge where the trough now ends at the ring, from the trough's surface down to cylinderDepth, with the brightness falling off with depth, and the pitch black cap
+function cutCylinderOutOfTrough(builder, capture, ringPoints, cylinderDepth, {axis, axisU, axisV, normal}, taper)
+{
+    const ringRadius = Math.hypot(ringPoints[0][0], ringPoints[0][1]);
+    const tolerance = 1e-9;
+    const count = ringPoints.length;
+    const getUV = (point) => [point[axisU], point[axisV]];
+    const getDepth = (point) => 0.5 - normal[axis] * point[axis];
+    const makePoint = (u, v, down) => { const point = [0, 0, 0]; point[axis] = normal[axis] * (0.5 - down); point[axisU] = u; point[axisV] = v; return point; };
+
+    // each ring edge : its outward direction, a point on it, and its length
+    const sides = ringPoints.map(([pu, pv], i) =>
+    {
+        const [qu, qv] = ringPoints[(i + 1) % count];
+        const length = Math.hypot(qu - pu, qv - pv);
+        let outU = (qv - pv) / length;
+        let outV = -(qu - pu) / length;
+        if(outU * (pu + qu) + outV * (pv + qv) < 0){outU = -outU; outV = -outV;}
+        return {pu, pv, qu, qv, outU, outV, length};
+    });
+    const sideDistance = (side) => (vertex) => { const [u, v] = getUV(vertex.p); return (u - side.pu) * side.outU + (v - side.pv) * side.outV; };
+
+    // the kept pieces : outside of the ring, or lying in one of its planes (the walls of the pit's own outline)
+    let kept = [];
+    for(const triangle of capture.triangles)
+    {
+        // a triangle that lies wholly outside one of the ring's planes is not cut, so that its edges stay whole
+        if(sides.some((side) => triangle.every((vertex) => sideDistance(side)(vertex) > tolerance)))
+        {
+            kept.push(triangle);
+            continue;
+        }
+        const flatPieces = cutFlatTriangle(triangle, ringPoints, getUV, makePoint, getDepth);
+        if(flatPieces != null)
+        {
+            kept.push(...flatPieces);
+            continue;
+        }
+        let remaining = triangle;
+        const pieces = [];
+        let coplanar = false;
+        for(const side of sides)
+        {
+            const distance = sideDistance(side);
+            if(remaining.every((vertex) => Math.abs(distance(vertex)) <= tolerance))
+            {
+                coplanar = true;
+                break;
+            }
+            const outside = clipPolygon(remaining, distance, 1, tolerance);
+            if(outside.length >= 3 && outside.some((vertex) => distance(vertex) > tolerance)){pieces.push(outside);}
+            remaining = clipPolygon(remaining, distance, -1, tolerance);
+            if(remaining.length < 3){break;}
+        }
+        // a triangle that only touches the ring, with nothing of it inside, is kept whole, so that its edges are not split for nothing
+        const touchesOnly = !coplanar && getPolygonArea(remaining) < 1e-12;
+        if(coplanar || touchesOnly){kept.push(triangle);}
+        else{kept.push(...pieces);}
+    }
+
+    // a sliver with no area (a spike the cut can leave along an edge) is dropped, it would only add edges
+    kept = kept.filter((polygon) => getPolygonArea(polygon) > 1e-12);
+
+    // cutting along the ring's planes can split an edge of a piece where the piece next to it is not split : every vertex that lies on the inside of another piece's edge is added to that edge
+    const allVertices = kept.flat();
+    for(let index = 0; index < kept.length; index++)
+    {
+        const polygon = kept[index];
+        const healed = [];
+        for(let i = 0; i < polygon.length; i++)
+        {
+            const a = polygon[i];
+            const b = polygon[(i + 1) % polygon.length];
+            healed.push(a);
+            const edge = b.p.map((value, k) => value - a.p[k]);
+            const edgeLengthSquared = edge[0] * edge[0] + edge[1] * edge[1] + edge[2] * edge[2];
+            if(edgeLengthSquared < 1e-18){continue;}
+            const onEdge = [];
+            for(const vertex of allVertices)
+            {
+                const offset = vertex.p.map((value, k) => value - a.p[k]);
+                const t = (offset[0] * edge[0] + offset[1] * edge[1] + offset[2] * edge[2]) / edgeLengthSquared;
+                if(t <= 1e-6 || t >= 1 - 1e-6){continue;}
+                const distanceSquared = offset.reduce((sum, value, k) => sum + (value - edge[k] * t) ** 2, 0);
+                if(distanceSquared < 1e-14 && !onEdge.some((entry) => entry.t > t - 1e-6 && entry.t < t + 1e-6)){onEdge.push({t, vertex});}
+            }
+            onEdge.sort((x, y) => x.t - y.t);
+            for(const {vertex} of onEdge){healed.push(vertex);}
+        }
+        kept[index] = healed;
+    }
+
+    // the kept pieces go to the mesh as triangle fans, and their edges are counted
+    const edgeCounts = new Map();
+    const keyOf = (point) => point.map((value) => Math.round(value * 1e7)).join(",");
+    for(const polygon of kept)
+    {
+        for(let k = 1; k + 1 < polygon.length; k++)
+        {
+            const corners = [polygon[0], polygon[k], polygon[k + 1]];
+            const ids = corners.map((vertex) => builder.addVertex(vertex.p, vertex.n, vertex.s));
+            builder.addTriangle(ids[0], ids[1], ids[2]);
+        }
+        for(let i = 0; i < polygon.length; i++)
+        {
+            const a = polygon[i];
+            const b = polygon[(i + 1) % polygon.length];
+            if(Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1], a.p[2] - b.p[2]) < 1e-9){continue;}
+            const key = [keyOf(a.p), keyOf(b.p)].sort().join("|");
+            const entry = edgeCounts.get(key) ?? {count: 0, a, b};
+            entry.count++;
+            edgeCounts.set(key, entry);
+        }
+    }
+
+    // the wall of the cylinder : under every edge used once that lies along a ring edge and is not at the face's own level
+    const bottomPoints = [];
+    const shadeAt = (down) => (1 - down / cylinderDepth) ** 2;
+    const getColumn = (down) =>
+    {
+        const depths = [down];
+        for(let band = 1; band < TUBE_SHADE_BANDS; band++)
+        {
+            const bandDepth = band * cylinderDepth / TUBE_SHADE_BANDS;
+            if(bandDepth > down + 1e-9){depths.push(bandDepth);}
+        }
+        if(cylinderDepth > down + 1e-9){depths.push(cylinderDepth);}
+        return depths;
+    };
+    for(const {count: uses, a, b} of edgeCounts.values())
+    {
+        if(uses !== 1){continue;}
+        const [au, av] = getUV(a.p);
+        const [bu, bv] = getUV(b.p);
+        if(Math.hypot(au - bu, av - bv) < 1e-9){continue;}
+        const downA = getDepth(a.p);
+        const downB = getDepth(b.p);
+        if(downA < 1e-9 && downB < 1e-9){continue;}
+        const side = sides.find((candidate) =>
+        {
+            const along = (u, v) => ((u - candidate.pu) * (candidate.qu - candidate.pu) + (v - candidate.pv) * (candidate.qv - candidate.pv)) / candidate.length;
+            const onPlane = (u, v) => Math.abs((u - candidate.pu) * candidate.outU + (v - candidate.pv) * candidate.outV) < 1e-7;
+            const within = (u, v) => along(u, v) > -1e-7 && along(u, v) < candidate.length + 1e-7;
+            return onPlane(au, av) && onPlane(bu, bv) && within(au, av) && within(bu, bv);
+        });
+        if(side == null){continue;}
+
+        // the wall leans in as it goes down : it faces a little toward the tube's mouth
+        const tilt = taper * ringRadius / cylinderDepth;
+        const tiltLength = Math.hypot(1, tilt);
+        const wallNormal = [0, 0, 0];
+        wallNormal[axisU] = -side.outU / tiltLength;
+        wallNormal[axisV] = -side.outV / tiltLength;
+        wallNormal[axis] = normal[axis] * tilt / tiltLength;
+        const columnA = getColumn(downA);
+        const columnB = getColumn(downB);
+        bottomPoints.push([au, av], [bu, bv]);
+        // a column starts on the ring, where the trough ends at the cylinder, and narrows from there down to the cap's ring
+        const scaleAt = (down, top) => (cylinderDepth > top + 1e-9 ? 1 - taper * (down - top) / (cylinderDepth - top) : 1);
+        const idsA = columnA.map((down) => builder.addVertex(makePoint(au * scaleAt(down, downA), av * scaleAt(down, downA), down), wallNormal, shadeAt(down)));
+        const idsB = columnB.map((down) => builder.addVertex(makePoint(bu * scaleAt(down, downB), bv * scaleAt(down, downB), down), wallNormal, shadeAt(down)));
+        // a strip between the two columns : each step advances the column whose next point is higher up
+        let i = 0;
+        let j = 0;
+        while(i + 1 < columnA.length || j + 1 < columnB.length)
+        {
+            const advanceA = j + 1 >= columnB.length || (i + 1 < columnA.length && columnA[i + 1] <= columnB[j + 1]);
+            if(advanceA)
+            {
+                builder.addTriangle(idsA[i], idsB[j], idsA[i + 1]);
+                i++;
+            }
+            else
+            {
+                builder.addTriangle(idsA[i], idsB[j], idsB[j + 1]);
+                j++;
+            }
+        }
+    }
+
+    // the pitch black cap
+    // the cap's outline has a point wherever the wall's bottom has one
+    const capRing = [];
+    for(const side of sides)
+    {
+        capRing.push([side.pu, side.pv]);
+        const along = (point) => ((point[0] - side.pu) * (side.qu - side.pu) + (point[1] - side.pv) * (side.qv - side.pv)) / side.length;
+        const onSide = [];
+        for(const point of bottomPoints)
+        {
+            const t = along(point) / side.length;
+            const offPlane = Math.abs((point[0] - side.pu) * side.outU + (point[1] - side.pv) * side.outV);
+            if(offPlane < 1e-7 && t > 1e-6 && t < 1 - 1e-6 && !onSide.some((entry) => Math.abs(entry.t - t) < 1e-6)){onSide.push({t, point});}
+        }
+        onSide.sort((x, y) => x.t - y.t);
+        for(const {point} of onSide){capRing.push(point);}
+    }
+    const capScale = 1 - taper;
+    const capIds = capRing.map(([u, v]) => builder.addVertex(makePoint(u * capScale, v * capScale, cylinderDepth), normal, 0));
+    for(const [a, b, c] of THREE.ShapeUtils.triangulateShape(capRing.map(([u, v]) => new THREE.Vector2(u * capScale, v * capScale)), []))
+    {
+        builder.addTriangle(capIds[a], capIds[b], capIds[c]);
+    }
+}
+// #endregion tube cylinders cut into troughs
 
 // #region faces
 // also used for every face that no arm touches
@@ -942,9 +1256,11 @@ function generateShellGeometry(mask, settings)
     // a block with a tube also keeps clear of the tube's entrance, which is as wide as the tube radius
     // the tube radius is kept two gutter radii short of the cube's edge, so the funnel stays clear of the notches that arms on the neighbouring faces cut there, and is never narrower than the gutters' own pit
     const hasTubes = (mask & 0b111111n) !== 0n;
+    // a tube alone on its face is a cylinder of tubeRadius ; a tube on a face that also has a trough (arms) is a funnel of funnelRadius, with its own factor so the two can be tuned apart
     const tubeRadius = Math.max(radius, Math.min(radius * settings.tubeRadiusFactor, 0.5 - 2 * radius));
+    const funnelRadius = Math.max(radius, Math.min(radius * settings.funnelRadiusFactor, 0.5 - 2 * radius));
     // the floor of 0.02 keeps the radius above 0 when the tube radius is very large
-    const roundRadius = Math.max(0.02, Math.min(settings.roundRadius, 0.5 - 1.5 * Math.max(radius, hasTubes ? tubeRadius : 0)));
+    const roundRadius = Math.max(0.02, Math.min(settings.roundRadius, 0.5 - 1.5 * Math.max(radius, hasTubes ? Math.max(tubeRadius, funnelRadius) : 0)));
     const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
     const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
     // points that coincide are dropped, so a profile without a slope is the plain rectangle
@@ -1021,7 +1337,7 @@ function generateShellGeometry(mask, settings)
         const hasTube = hasBit(mask, getTubeBitIndex(face));
         if(hasArm || hasTube || settings.pitFaces.includes(face))
         {
-            const discRadius = hasTube ? tubeRadius : radius;
+            const discRadius = hasTube ? funnelRadius : radius;
             const disc = [];
             for(let j = 0; j < around; j++)
             {
@@ -1030,6 +1346,22 @@ function generateShellGeometry(mask, settings)
             }
             shapesByFace[face].push(disc);
             openingsByFace[face].push(disc);
+        }
+    }
+    // a face with a tube and nothing else cut into it gets a straight cylinder : the same radius from the face down to the flat cap
+    const tubeOnlyFaces = new Set();
+    for(let face = 0; face < 6; face++)
+    {
+        if(hasBit(mask, getTubeBitIndex(face)) && openingsByFace[face].length === 1)
+        {
+            tubeOnlyFaces.add(face);
+            // the disc was made with the funnel radius ; this face gets the cylinder radius (the same array is in the shapes and in the openings)
+            const disc = openingsByFace[face][0];
+            for(let j = 0; j < disc.length; j++)
+            {
+                const [directionU, directionV] = getDirection(2 * Math.PI * j / around);
+                disc[j] = [tubeRadius * directionU, tubeRadius * directionV];
+            }
         }
     }
     // the rounded edges cut their strips out of the two faces along each edge, and the corner outside the arc out of the two end faces
@@ -1087,12 +1419,6 @@ function generateShellGeometry(mask, settings)
     if(settings.style === "trough")
     {
         addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, settings.rampSegments);
-        // the blind shaft of a tube, under the flat floor of its funnel : a prism of a polygon of shaftRadius that ends in a flat cap
-        // it is smaller than the flat floor (which is the funnel's polygon pulled in by floorInset), so a ring of floor is left around it, and its cap is kept short of the middle, so the shafts of different faces never meet
-        const flatApothem = tubeRadius * Math.cos(Math.PI / around) - floorInset;
-        const shaftRadius = Math.min(0.6 * tubeRadius, 0.8 * flatApothem);
-        const capDown = Math.min(radius + settings.shaftDepth, 0.5 - shaftRadius - 0.02);
-        const hasShaft = shaftRadius > 0.02 && capDown > radius + 1e-3;
         // the rounded bends of the outside edges (see getLipEdges) ; the troughs on both sides stop lipRadius further out, see getPosition
         const lipRadius = Math.max(0, Math.min(settings.lipRadius, 0.5 - 2 * radius));
         const lipEdges = lipRadius > 1e-9 ? getLipEdges(mask, rampEdges, wallDepth) : new Set();
@@ -1129,6 +1455,51 @@ function generateShellGeometry(mask, settings)
             const normal = FACE_NORMALS[face];
             const axis = Math.floor(face / 2);
             const [axisU, axisV] = [0, 1, 2].filter((candidate) => candidate !== axis);
+
+            // a tube on its own : walls straight down at the tube radius, and a pitch black flat cap ; the deeper, the darker
+            if(tubeOnlyFaces.has(face))
+            {
+                const cylinderDepth = Math.min(radius + settings.shaftDepth, 0.5 - tubeRadius - 0.02);
+                const cylinderPosition = (u, v, down) => { const position = [0, 0, 0]; position[axis] = normal[axis] * (0.5 - down); position[axisU] = u; position[axisV] = v; return position; };
+                const ring = openingsByFace[face][0];
+                for(let i = 0; i < ring.length; i++)
+                {
+                    const [pu, pv] = ring[i];
+                    const [qu, qv] = ring[(i + 1) % ring.length];
+                    const middleLength = Math.hypot(pu + qu, pv + qv);
+                    const taper = Math.max(0, Math.min(0.9, settings.tubeTaper));
+                    const tilt = taper * tubeRadius / cylinderDepth;
+                    const tiltLength = Math.hypot(1, tilt);
+                    const wallNormal = [0, 0, 0];
+                    wallNormal[axisU] = -(pu + qu) / middleLength / tiltLength;
+                    wallNormal[axisV] = -(pv + qv) / middleLength / tiltLength;
+                    wallNormal[axis] = normal[axis] * tilt / tiltLength;
+                    // a few bands, so that the brightness falls off faster than a straight line (squared) : it is dim quickly and black at the bottom
+                    for(let band = 0; band < TUBE_SHADE_BANDS; band++)
+                    {
+                        const upper = band / TUBE_SHADE_BANDS;
+                        const lower = (band + 1) / TUBE_SHADE_BANDS;
+                        const ids = [
+                            builder.addVertex(cylinderPosition(pu * (1 - taper * upper), pv * (1 - taper * upper), upper * cylinderDepth), wallNormal, (1 - upper) ** 2),
+                            builder.addVertex(cylinderPosition(qu * (1 - taper * upper), qv * (1 - taper * upper), upper * cylinderDepth), wallNormal, (1 - upper) ** 2),
+                            builder.addVertex(cylinderPosition(qu * (1 - taper * lower), qv * (1 - taper * lower), lower * cylinderDepth), wallNormal, (1 - lower) ** 2),
+                            builder.addVertex(cylinderPosition(pu * (1 - taper * lower), pv * (1 - taper * lower), lower * cylinderDepth), wallNormal, (1 - lower) ** 2),
+                        ];
+                        builder.addTriangle(ids[0], ids[1], ids[2]);
+                        builder.addTriangle(ids[0], ids[2], ids[3]);
+                    }
+                }
+                const capScale = 1 - Math.max(0, Math.min(0.9, settings.tubeTaper));
+                const capIds = ring.map(([u, v]) => builder.addVertex(cylinderPosition(u * capScale, v * capScale, cylinderDepth), normal, 0));
+                for(const [a, b, c] of THREE.ShapeUtils.triangulateShape(ring.map(([u, v]) => new THREE.Vector2(u * capScale, v * capScale)), []))
+                {
+                    builder.addTriangle(capIds[a], capIds[b], capIds[c]);
+                }
+                continue;
+            }
+            // a tube on a face that also has arms : the trough of this face is built into a capture, then the cylinder of the tube is cut out of it (see cutCylinderOutOfTrough)
+            const cutFace = hasBit(mask, getTubeBitIndex(face));
+            const sink = cutFace ? createCapture() : builder;
             // where this face's trough meets the trough of a neighbor face at their shared cube edge, the two stop where the other one's removed volume begins
             // with the same profile on both, that is the diagonal plane through the edge : a point on the edge, at a depth below the face, moves that far along the face, away from the edge
             // so the walls, the slopes and the floor of both troughs meet along the same lines, like the bend of a pipe
@@ -1214,43 +1585,12 @@ function generateShellGeometry(mask, settings)
 
                 // the floor, facing up out of the cube : the pulled-in rings, flat at the full depth
                 const floorContour = insetRings[0].inset;
-                // the floor of a tube's funnel has the shaft's polygon as a hole
-                const shaftRing = (hasShaft && hasBit(mask, getTubeBitIndex(face)) && isPointInRing([0, 0], floorContour))
-                    ? Array.from({length: around}, (unused, j) => { const [directionU, directionV] = getDirection(2 * Math.PI * j / around); return [shaftRadius * directionU, shaftRadius * directionV]; })
-                    : null;
-                const floorHoles = [...insetRings.slice(1).map((entry) => entry.inset), ...(shaftRing != null ? [shaftRing] : [])];
-                const floorIds = [...floorContour, ...floorHoles.flat()].map(([u, v]) => builder.addVertex(getPosition(u, v, radius), normal));
+                const floorHoles = insetRings.slice(1).map((entry) => entry.inset);
+                const floorIds = [...floorContour, ...floorHoles.flat()].map(([u, v]) => sink.addVertex(getPosition(u, v, radius), normal));
                 const floorTriangles = THREE.ShapeUtils.triangulateShape(floorContour.map(([u, v]) => new THREE.Vector2(u, v)), floorHoles.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
                 for(const [a, b, c] of floorTriangles)
                 {
-                    builder.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
-                }
-
-                // the shaft : a wall per edge of the polygon, facing the shaft's axis, from the floor's depth to the cap, and the cap, facing out of the cube
-                if(shaftRing != null)
-                {
-                    for(let i = 0; i < shaftRing.length; i++)
-                    {
-                        const [pu, pv] = shaftRing[i];
-                        const [qu, qv] = shaftRing[(i + 1) % shaftRing.length];
-                        const middleLength = Math.hypot(pu + qu, pv + qv);
-                        const wallNormal = [0, 0, 0];
-                        wallNormal[axisU] = -(pu + qu) / middleLength;
-                        wallNormal[axisV] = -(pv + qv) / middleLength;
-                        const ids = [
-                            builder.addVertex(getPosition(pu, pv, radius), wallNormal),
-                            builder.addVertex(getPosition(qu, qv, radius), wallNormal),
-                            builder.addVertex(getPosition(qu, qv, capDown), wallNormal),
-                            builder.addVertex(getPosition(pu, pv, capDown), wallNormal),
-                        ];
-                        builder.addTriangle(ids[0], ids[1], ids[2]);
-                        builder.addTriangle(ids[0], ids[2], ids[3]);
-                    }
-                    const capIds = shaftRing.map(([u, v]) => builder.addVertex(getPosition(u, v, capDown), normal));
-                    for(const [a, b, c] of THREE.ShapeUtils.triangulateShape(shaftRing.map(([u, v]) => new THREE.Vector2(u, v)), []))
-                    {
-                        builder.addTriangle(capIds[a], capIds[b], capIds[c]);
-                    }
+                    sink.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
                 }
 
                 // the walls and the slopes, quads per outline edge, facing into the opening
@@ -1276,13 +1616,13 @@ function generateShellGeometry(mask, settings)
                         if(wallDepth > 1e-9)
                         {
                             const ids = [
-                                builder.addVertex(getPosition(pu, pv, 0), wallNormal),
-                                builder.addVertex(getPosition(qu, qv, 0), wallNormal),
-                                builder.addVertex(getPosition(qu, qv, wallDepth), wallNormal),
-                                builder.addVertex(getPosition(pu, pv, wallDepth), wallNormal),
+                                sink.addVertex(getPosition(pu, pv, 0), wallNormal),
+                                sink.addVertex(getPosition(qu, qv, 0), wallNormal),
+                                sink.addVertex(getPosition(qu, qv, wallDepth), wallNormal),
+                                sink.addVertex(getPosition(pu, pv, wallDepth), wallNormal),
                             ];
-                            builder.addTriangle(ids[0], ids[1], ids[2]);
-                            builder.addTriangle(ids[0], ids[2], ids[3]);
+                            sink.addTriangle(ids[0], ids[1], ids[2]);
+                            sink.addTriangle(ids[0], ids[2], ids[3]);
                         }
 
                         if(radius - wallDepth > 1e-9)
@@ -1295,16 +1635,22 @@ function generateShellGeometry(mask, settings)
                             const slopeLength = Math.hypot(...slopeNormal);
                             const unitSlopeNormal = slopeNormal.map((value) => value / slopeLength);
                             const ids = [
-                                builder.addVertex(getPosition(pu, pv, wallDepth), unitSlopeNormal),
-                                builder.addVertex(getPosition(qu, qv, wallDepth), unitSlopeNormal),
-                                builder.addVertex(getPosition(qInU, qInV, radius), unitSlopeNormal),
-                                builder.addVertex(getPosition(pInU, pInV, radius), unitSlopeNormal),
+                                sink.addVertex(getPosition(pu, pv, wallDepth), unitSlopeNormal),
+                                sink.addVertex(getPosition(qu, qv, wallDepth), unitSlopeNormal),
+                                sink.addVertex(getPosition(qInU, qInV, radius), unitSlopeNormal),
+                                sink.addVertex(getPosition(pInU, pInV, radius), unitSlopeNormal),
                             ];
-                            builder.addTriangle(ids[0], ids[1], ids[2]);
-                            builder.addTriangle(ids[0], ids[2], ids[3]);
+                            sink.addTriangle(ids[0], ids[1], ids[2]);
+                            sink.addTriangle(ids[0], ids[2], ids[3]);
                         }
                     }
                 }
+            }
+            if(cutFace)
+            {
+                const cylinderDepth = Math.min(radius + settings.shaftDepth, 0.5 - funnelRadius - 0.02);
+                const ringPoints = Array.from({length: around}, (unused, j) => { const [directionU, directionV] = getDirection(2 * Math.PI * j / around); return [funnelRadius * directionU, funnelRadius * directionV]; });
+                cutCylinderOutOfTrough(builder, sink, ringPoints, cylinderDepth, {axis, axisU, axisV, normal}, Math.max(0, Math.min(0.9, settings.tubeTaper)));
             }
         }
     }
