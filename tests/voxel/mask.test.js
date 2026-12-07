@@ -1,6 +1,17 @@
 import {describe, it, expect} from "vitest";
-import {getArmBitIndex, hasBit, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {getTubeBitIndex, getArmBitIndex, hasBit, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
 import {createSeededRandom} from "./seeded_random.js";
+
+describe("getTubeBitIndex", () =>
+{
+    it("puts the tube bit of each face at the face index, below the arm bits", () =>
+    {
+        for(let face = 0; face < 6; face++)
+        {
+            expect(getTubeBitIndex(face)).toBe(face);
+        }
+    });
+});
 
 describe("getArmBitIndex", () =>
 {
@@ -46,6 +57,23 @@ describe("getRandomBaseMask", () =>
         {
             const mask = getRandomBaseMask(0.5, createSeededRandom(seed));
             expect(mask & ~allArmBits).toBe(0n);
+        }
+    });
+
+    it("sets only tube bits with an arm chance of 0 and a tube chance of 1, and every tube bit", () =>
+    {
+        expect(getRandomBaseMask(0, createSeededRandom(1), 1)).toBe(0b111111n);
+        expect(getRandomBaseMask(0, createSeededRandom(1), 0)).toBe(0n);
+    });
+
+    it("gives the same arms with or without a tube chance, and only adds bits 0-5", () =>
+    {
+        for(let seed = 0; seed < 100; seed++)
+        {
+            const plain = getRandomBaseMask(0.3, createSeededRandom(seed));
+            const withTubes = getRandomBaseMask(0.3, createSeededRandom(seed), 0.5);
+            expect(withTubes & allArmBits).toBe(plain);
+            expect(withTubes & ~(allArmBits | 0b111111n)).toBe(0n);
         }
     });
 

@@ -8,8 +8,7 @@ export const BASE_BITS = 30;
 
 export function getTubeBitIndex(face)
 {
-    console.error("[voxel-cutouts] not implemented: getTubeBitIndex");
-    return 0;
+    return face;
 }
 
 export function getArmBitIndex(face, arm)
@@ -46,9 +45,9 @@ export function getMaskWithBit(mask, bit, on)
 }
 
 // a base mask with each of the 24 arm bits turned on with the chance armChance (0 to 1), independently of the others
-// tubes are not built yet, so no tube bit is set ; the combined mask's carve bits are not part of a base mask
+// the tube bits (0-5) are on with the chance tubeChance, 0 by default, drawn after the arm bits so a seed gives the same arms with or without tubes ; the combined mask's carve bits are not part of a base mask
 // random is any function returning a number from 0 up to but not including 1, Math.random by default, so that a test can pass a seeded one
-export function getRandomBaseMask(armChance = 0.2, random = Math.random)
+export function getRandomBaseMask(armChance = 0.2, random = Math.random, tubeChance = 0)
 {
     let mask = 0n;
     for(let face = 0; face < 6; face++)
@@ -59,6 +58,14 @@ export function getRandomBaseMask(armChance = 0.2, random = Math.random)
             {
                 mask = getMaskWithBit(mask, getArmBitIndex(face, arm), true);
             }
+        }
+    }
+    // with no tube chance the random function is not called for the tubes, so what a caller draws after this does not change
+    for(let face = 0; tubeChance > 0 && face < 6; face++)
+    {
+        if(random() < tubeChance)
+        {
+            mask = getMaskWithBit(mask, getTubeBitIndex(face), true);
         }
     }
     return mask;
