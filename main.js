@@ -206,16 +206,50 @@ function init()
         }
 
         // makes the cells of a footprint at the chunk's low corner solid or air at random, one horizontal slice at a time from the lowest y, then redraws the chunk once
-        // the lowest slice is solid with the chance baseChance (0.8) ; the second slice starts at secondChance (0.5) and each slice above that is lower by chanceDrop (0.05) ; a cell above the lowest slice can only be solid when the cell under it is solid, otherwise it stays air
-        // size is the side of the footprint in cells, 8 by default ; layers is how many slices, 8 by default (the whole chunk is 16) ; the chance never goes below 0
+        // the lowest slice grows outwards from the footprint's center in rings : the innermost ring is solid for sure, and every cell of the next rings looks at its neighbour toward the center (the one next to it on the inner ring ; a corner cell looks at the one diagonally toward the center) :
+        //   a solid neighbour makes it solid with the chance solidNearChance (0.9), an air neighbour with airNearChance (0.5)
+        // the second slice starts at secondChance (0.5) and each slice above that is lower by chanceDrop (0.05) ; a cell above the lowest slice can only be solid when the cell under it is solid, otherwise it stays air
+        // size is the side of the footprint in cells, 8 by default (so the center is between four cells, and the innermost ring is those four) ; layers is how many slices, 8 by default (the whole chunk is 16) ; the chance never goes below 0
         // cells in the region are all set (solid or air), so the region is replaced ; blocks outside it are left alone
-        function randomizeChunkLayers(cx, cy, cz, baseChance = 0.8, secondChance = 0.5, chanceDrop = 0.05, size = 8, layers = 8)
+        function randomizeChunkLayers(cx, cy, cz, secondChance = 0.5, chanceDrop = 0.05, size = 8, layers = 8, solidNearChance = 0.9, airNearChance = 0.5)
         {
             const chunkSize = 16;
             let solidCount = 0;
-            for(let ly = 0; ly < layers; ly++)
+            const center = (size - 1) / 2;
+
+            // the lowest slice, ring by ring from the center ; a cell's ring is its distance from the center along the axis it is furthest on
+            const cells = [];
+            for(let lz = 0; lz < size; lz++)
             {
-                const chance = ly === 0 ? baseChance : Math.max(0, secondChance - chanceDrop * (ly - 1));
+                for(let lx = 0; lx < size; lx++)
+                {
+                    cells.push({lx, lz, ring: Math.max(Math.abs(lx - center), Math.abs(lz - center))});
+                }
+            }
+            cells.sort((first, second) => first.ring - second.ring);
+            const innermostRing = cells[0].ring;
+            for(const {lx, lz, ring} of cells)
+            {
+                const x = cx * chunkSize + lx;
+                const z = cz * chunkSize + lz;
+                const y = cy * chunkSize;
+                let chance = 1;
+                if(ring > innermostRing)
+                {
+                    // the neighbour toward the center : one step along each axis on which the cell is as far out as its ring, so it is always on the ring inside, which is decided already
+                    const stepX = Math.abs(lx - center) === ring ? Math.sign(lx - center) : 0;
+                    const stepZ = Math.abs(lz - center) === ring ? Math.sign(lz - center) : 0;
+                    chance = world.isSolid(x - stepX, y, z - stepZ) ? solidNearChance : airNearChance;
+                }
+                const isSolid = Math.random() < chance;
+                world.setBlock(x, y, z, isSolid ? 1 : 0);
+                if(isSolid){solidCount++;}
+            }
+
+            // the slices above it
+            for(let ly = 1; ly < layers; ly++)
+            {
+                const chance = Math.max(0, secondChance - chanceDrop * (ly - 1));
                 for(let lz = 0; lz < size; lz++)
                 {
                     for(let lx = 0; lx < size; lx++)
@@ -224,8 +258,7 @@ function init()
                         const y = cy * chunkSize + ly;
                         const z = cz * chunkSize + lz;
                         // the slice below is already decided, so the cell under this one can be asked
-                        const supported = ly === 0 || world.isSolid(x, y - 1, z);
-                        const isSolid = supported && Math.random() < chance;
+                        const isSolid = world.isSolid(x, y - 1, z) && Math.random() < chance;
                         world.setBlock(x, y, z, isSolid ? 1 : 0);
                         if(isSolid){solidCount++;}
                     }
