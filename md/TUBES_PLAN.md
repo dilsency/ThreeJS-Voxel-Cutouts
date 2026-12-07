@@ -15,8 +15,8 @@
 ## Global Constraints
 
 - Tube bits are bits 0-5, bit = face index (faces 0:+X 1:-X 2:+Y 3:-Y 4:+Z 5:-Z). Bit layout of the other bits does not change.
-- `DEFAULT_GEOMETRY_OPTIONS.tubeRadius` stays 0.25. New option `shaftDepth`, default 0.15.
-- Entrance polygon: `settings.segments * 2` corners, the same cut as the pit disc. `shaftRadius = 0.6 * tubeRadius`, clamped to stay inside the flat floor.
+- `DEFAULT_GEOMETRY_OPTIONS.tubeRadiusFactor` is 1: the tube radius is the gutter radius times it (changed 2026-12-07, was `tubeRadius` 0.25); the panel keeps the factor for testing. New option `shaftDepth`, default 0.15.
+- Tube radius kept two gutter radii short of the edge and never below the gutter radius. Entrance polygon: `settings.segments * 2` corners, the same cut as the pit disc. `shaftRadius = 0.6 * tubeRadius`, clamped to stay inside the flat floor.
 - Interior uses the gutter group (material 1, after `builder.markGutterStart()`).
 - The tubes are randomized by their own key (`Y`). `R` keeps randomizing arms only and never touches tube bits.
 - Style: Allman braces (opening brace and `else` on their own lines). Existing code and comments style as in `block_geometry.js`.
@@ -118,7 +118,7 @@
 
 **Interfaces:**
 - Consumes: `getRandomBaseMask(armChance, random, tubeChance)`, `geometrySettings`, the existing `initSettingsPanel`.
-- Produces: `randomizeChunkTubes(cx, cy, cz, tubeChance = 0.3)` in `main.js` (adds tube bits to the solid blocks of a chunk, keeping their arms, then `rebuildChunkAndBorders`), bound to its own key `KeyY` (separate from `R`; it acts on blocks that exist, so press `T` first); sliders `tubeRadius` (0.1 to 0.35, step 0.01) and `shaftDepth` (0.05 to 0.3, step 0.01) in a "Tubes" folder.
+- Produces: `randomizeChunkTubes(cx, cy, cz, tubeChance = 0.3)` in `main.js` (adds tube bits to the solid blocks of a chunk, keeping their arms, then `rebuildChunkAndBorders`), bound to its own key `KeyY` (separate from `R`; it acts on blocks that exist, so press `T` first); sliders `tubeRadiusFactor` (1 to 4, step 0.1) and `shaftDepth` (0.05 to 0.3, step 0.01), already built 2026-12-07 and `shaftDepth` (0.05 to 0.3, step 0.01) in a "Tubes" folder.
 
 - [ ] **Step 1: Write the failing tests**: in `rotations.test.js` the 24 rotations of a mask with tube bits 0 and 2 plus one arm all canonicalize to the same key (this should already pass: if it does, keep it as a guard); in `mesh_cache.test.js` two rotations of a tube mask give the same geometry object and the generator is called once.
 - [ ] **Step 2: Run** `npx vitest run tests/voxel/rotations.test.js tests/voxel/mesh_cache.test.js`. Expected: PASS (guards).

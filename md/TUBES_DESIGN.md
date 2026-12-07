@@ -35,7 +35,7 @@ player into a tube, so nothing inside is ever inspected. **Simplify as much as i
 
 For each tube bit, `generateShellGeometry` adds two things. The sizes are the builder's to tune.
 
-1. **Entrance (funnel).** On the tube's face the pit disc is replaced by a regular polygon of `tubeRadius` (default 0.25,
+1. **Entrance (funnel).** On the tube's face the pit disc is replaced by a regular polygon of `tubeRadius` (the gutter radius times the option `tubeRadiusFactor`, 1 by default,
    `segments * 2` corners, the same cut as the pit). The existing trough builder gives it the vertical wall, the slope and
    a flat floor, and gutter arms on that face merge into it as they already do with the pit.
 2. **Blind shaft.** The flat floor gets a hole: a polygon of `shaftRadius`, smaller than the flat floor so a ring of floor
@@ -50,7 +50,7 @@ Other changes:
 - `getRandomBaseMask` gets an optional `tubeChance` (default 0, so nothing changes for existing callers), and a key
   (for example `Y`) in `main.js` randomizes the tube bits, so they can be looked at.
 - `roundRadius` is kept clear of a tube face's funnel the same way it is kept clear of the arms.
-- Settings panel: `tubeRadius` and `shaftDepth` sliders.
+- Settings panel: a "Tubes" folder with `tubeRadiusFactor` (1 to 4, a multiple of the gutter radius, kept for testing) and `shaftDepth` sliders (built 2026-12-07).
 
 ## Left to the builder
 
@@ -67,5 +67,5 @@ with `ShapeUtils` (as the floors already are) or by hand.
 
 - The shaft starts at the floor of the funnel, not at the face, so the entrance has the same look as the pit.
 - The inside is the gutter material.
-- The tube radius is 0.25 as in the design document, and the funnel has the same profile as the gutters.
+- The tube radius is the gutter radius by default, with a multiplier in the panel for testing (changed 2026-12-07 on the user's say: the main design says gutters and tubes share one radius ; the first draft took 0.25 from the old plan defaults). The funnel has the same profile as the gutters.
 - The shaft is blind and short: it does not reach the core, because nothing draws the core.

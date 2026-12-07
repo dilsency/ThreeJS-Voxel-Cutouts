@@ -10,7 +10,9 @@ import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadiusFactor: 1, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, shaftDepth: 0.15, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+// tubeRadiusFactor : the width of a tube's entrance (the funnel on its face) as a multiple of the gutter radius ; 1 is what the main design says (gutters and tubes share one radius, so the channels line up), and the settings panel moves it for testing ; the entrance is kept two gutter radii short of the cube's edge, and never narrower than the gutters
+// shaftDepth : how far below the floor of a tube's funnel its blind shaft goes (the shaft is kept clear of the shafts of the other faces)
 // lipRadius, lipSegments : the bend where the two troughs of an outside edge meet (an edge with the carve bit and an arm on its faces, see getLipEdges) is rounded : the inside of the bend is a quarter circle of lipRadius, drawn as lipSegments flat pieces ; the radius is kept under 0.5 minus twice the gutter radius
 // roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus one and a half gutter radii, so the rounding stays clear of the arms and the pit
 // rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (at least 1 ; with an odd number the middle face crosses the mitre line, so it is built as two coplanar pieces, one per half)
@@ -791,6 +793,22 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampS
 }
 // #endregion ramps
 
+// whether a point lies inside a ring (a list of [u, v]), by counting the ring's edges that a ray along +u crosses
+function isPointInRing(point, ring)
+{
+    let inside = false;
+    for(let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    {
+        const [ui, vi] = ring[i];
+        const [uj, vj] = ring[j];
+        if((vi > point[1]) !== (vj > point[1]) && point[0] < (uj - ui) * (point[1] - vi) / (vj - vi) + ui)
+        {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
 // #region lips
 // the edges that get a rounded bend : the carve edges that are not ramps, so at least one of the two faces has an arm of its own (an outside corner, where the two troughs meet)
 // it needs a slope or a wall in the profile : without a wall the corner would have no flat start for the arc
@@ -922,8 +940,11 @@ function generateShellGeometry(mask, settings)
     // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
     // kept clear of the arms and the pit by half a gutter radius : at exactly 0.5 minus the radius the strip's edge lies along the arms' edges, which polygon-clipping cannot cut
     // a block with a tube also keeps clear of the tube's entrance, which is as wide as the tube radius
+    // the tube radius is kept two gutter radii short of the cube's edge, so the funnel stays clear of the notches that arms on the neighbouring faces cut there, and is never narrower than the gutters' own pit
     const hasTubes = (mask & 0b111111n) !== 0n;
-    const roundRadius = Math.min(settings.roundRadius, 0.5 - 1.5 * Math.max(radius, hasTubes ? settings.tubeRadius : 0));
+    const tubeRadius = Math.max(radius, Math.min(radius * settings.tubeRadiusFactor, 0.5 - 2 * radius));
+    // the floor of 0.02 keeps the radius above 0 when the tube radius is very large
+    const roundRadius = Math.max(0.02, Math.min(settings.roundRadius, 0.5 - 1.5 * Math.max(radius, hasTubes ? tubeRadius : 0)));
     const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
     const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
     // points that coincide are dropped, so a profile without a slope is the plain rectangle
@@ -1000,7 +1021,7 @@ function generateShellGeometry(mask, settings)
         const hasTube = hasBit(mask, getTubeBitIndex(face));
         if(hasArm || hasTube || settings.pitFaces.includes(face))
         {
-            const discRadius = hasTube ? settings.tubeRadius : radius;
+            const discRadius = hasTube ? tubeRadius : radius;
             const disc = [];
             for(let j = 0; j < around; j++)
             {
@@ -1066,6 +1087,12 @@ function generateShellGeometry(mask, settings)
     if(settings.style === "trough")
     {
         addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, settings.rampSegments);
+        // the blind shaft of a tube, under the flat floor of its funnel : a prism of a polygon of shaftRadius that ends in a flat cap
+        // it is smaller than the flat floor (which is the funnel's polygon pulled in by floorInset), so a ring of floor is left around it, and its cap is kept short of the middle, so the shafts of different faces never meet
+        const flatApothem = tubeRadius * Math.cos(Math.PI / around) - floorInset;
+        const shaftRadius = Math.min(0.6 * tubeRadius, 0.8 * flatApothem);
+        const capDown = Math.min(radius + settings.shaftDepth, 0.5 - shaftRadius - 0.02);
+        const hasShaft = shaftRadius > 0.02 && capDown > radius + 1e-3;
         // the rounded bends of the outside edges (see getLipEdges) ; the troughs on both sides stop lipRadius further out, see getPosition
         const lipRadius = Math.max(0, Math.min(settings.lipRadius, 0.5 - 2 * radius));
         const lipEdges = lipRadius > 1e-9 ? getLipEdges(mask, rampEdges, wallDepth) : new Set();
@@ -1187,12 +1214,43 @@ function generateShellGeometry(mask, settings)
 
                 // the floor, facing up out of the cube : the pulled-in rings, flat at the full depth
                 const floorContour = insetRings[0].inset;
-                const floorHoles = insetRings.slice(1).map((entry) => entry.inset);
+                // the floor of a tube's funnel has the shaft's polygon as a hole
+                const shaftRing = (hasShaft && hasBit(mask, getTubeBitIndex(face)) && isPointInRing([0, 0], floorContour))
+                    ? Array.from({length: around}, (unused, j) => { const [directionU, directionV] = getDirection(2 * Math.PI * j / around); return [shaftRadius * directionU, shaftRadius * directionV]; })
+                    : null;
+                const floorHoles = [...insetRings.slice(1).map((entry) => entry.inset), ...(shaftRing != null ? [shaftRing] : [])];
                 const floorIds = [...floorContour, ...floorHoles.flat()].map(([u, v]) => builder.addVertex(getPosition(u, v, radius), normal));
                 const floorTriangles = THREE.ShapeUtils.triangulateShape(floorContour.map(([u, v]) => new THREE.Vector2(u, v)), floorHoles.map((hole) => hole.map(([u, v]) => new THREE.Vector2(u, v))));
                 for(const [a, b, c] of floorTriangles)
                 {
                     builder.addTriangle(floorIds[a], floorIds[b], floorIds[c]);
+                }
+
+                // the shaft : a wall per edge of the polygon, facing the shaft's axis, from the floor's depth to the cap, and the cap, facing out of the cube
+                if(shaftRing != null)
+                {
+                    for(let i = 0; i < shaftRing.length; i++)
+                    {
+                        const [pu, pv] = shaftRing[i];
+                        const [qu, qv] = shaftRing[(i + 1) % shaftRing.length];
+                        const middleLength = Math.hypot(pu + qu, pv + qv);
+                        const wallNormal = [0, 0, 0];
+                        wallNormal[axisU] = -(pu + qu) / middleLength;
+                        wallNormal[axisV] = -(pv + qv) / middleLength;
+                        const ids = [
+                            builder.addVertex(getPosition(pu, pv, radius), wallNormal),
+                            builder.addVertex(getPosition(qu, qv, radius), wallNormal),
+                            builder.addVertex(getPosition(qu, qv, capDown), wallNormal),
+                            builder.addVertex(getPosition(pu, pv, capDown), wallNormal),
+                        ];
+                        builder.addTriangle(ids[0], ids[1], ids[2]);
+                        builder.addTriangle(ids[0], ids[2], ids[3]);
+                    }
+                    const capIds = shaftRing.map(([u, v]) => builder.addVertex(getPosition(u, v, capDown), normal));
+                    for(const [a, b, c] of THREE.ShapeUtils.triangulateShape(shaftRing.map(([u, v]) => new THREE.Vector2(u, v)), []))
+                    {
+                        builder.addTriangle(capIds[a], capIds[b], capIds[c]);
+                    }
                 }
 
                 // the walls and the slopes, quads per outline edge, facing into the opening

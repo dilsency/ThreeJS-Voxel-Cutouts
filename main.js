@@ -272,6 +272,9 @@ function init()
         gutter.add(geometrySettings, "gutterRadius", 0.02, 0.2, 0.01).onChange(apply);
         gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);
         gutter.add(geometrySettings, "troughInsetFraction", 0, 0.9, 0.05).onChange(apply);
+        const tubes = gui.addFolder("Tubes");
+        tubes.add(geometrySettings, "tubeRadiusFactor", 1, 4, 0.1).name("tubeRadius x gutter").onChange(apply);
+        tubes.add(geometrySettings, "shaftDepth", 0.05, 0.3, 0.01).onChange(apply);
         const lip = gui.addFolder("Lip (outside edge)");
         lip.add(geometrySettings, "lipRadius", 0, 0.3, 0.01).onChange(apply);
         lip.add(geometrySettings, "lipSegments", 1, 12, 1).onChange(apply);
