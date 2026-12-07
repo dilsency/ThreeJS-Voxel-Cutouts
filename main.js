@@ -12,7 +12,7 @@ import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
 import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./classes/voxel/block_geometry.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
-import {EDGES, getArmIndexFor} from "./classes/voxel/cube_topology.js";
+import {EDGES} from "./classes/voxel/cube_topology.js";
 
 // bare minimum
 var scene;
@@ -129,37 +129,8 @@ function init()
         //
         console.log("init world");
 
-        // front (+Z) and back (-Z) faces : arms 0 and 1 (+X and -X) on each, which together run from the left edge to the right edge
-        // the arms exit through the +X and -X faces, so each of those faces gets two notches, one along each edge
+        // the world starts empty : T makes blocks, R gives them arms, E rounds their edges (see the keys below)
         world = new World();
-        world.setBlock(0, 0, 0, 1);
-        let mask = 0n;
-        for(const face of [4, 5])
-        {
-            mask = getMaskWithBit(mask, getArmBitIndex(face, 0), true);
-            mask = getMaskWithBit(mask, getArmBitIndex(face, 1), true);
-        }
-        world.setBaseMask(0, 0, 0, mask);
-
-        // a second block, right next to the first one on the +X side, touching it : a single arm on its front (+Z) face, arm 1 (-X), from the center to the edge it shares with the first block
-        // the arm ends in half of the center pit, and exits through the -X face, which meets the first block's +X face where its pair of arms exits, so the two gutters line up
-        world.setBlock(1, 0, 0, 1);
-        world.setBaseMask(1, 0, 0, getMaskWithBit(0n, getArmBitIndex(4, 1), true));
-
-        // a third block, a plain cube right above the first one
-        world.setBlock(0, 1, 0, 1);
-
-        // TEMPORARY : a block with a rounded edge, away from the others, at x = -2
-        // its upper x- edge (the -X face, 1, and the +Y face, 2) is rounded, and it has three arms : two on its +Y face, one toward -X, which runs into the rounded edge and is left out, and one toward +Z, which is kept ; and one on its +Z face toward -X
-        // to see the rounding undone by a neighbour : voxel.world.setBlock(-2, 1, 0, 1); voxel.chunkRenderer.onBlockChanged(-2, 1, 0) (and setBlock(..., 0) to bring it back) ; the arm toward -X comes back then
-        const roundedEdge = EDGES.findIndex(([faceA, faceB]) => faceA === 1 && faceB === 2);
-        world.setBlock(-2, 0, 0, 1);
-        world.setRoundedEdges(-2, 0, 0, 1 << roundedEdge);
-        let roundedMask = 0n;
-        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(2, getArmIndexFor(2, 1)), true);
-        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(2, getArmIndexFor(2, 4)), true);
-        roundedMask = getMaskWithBit(roundedMask, getArmBitIndex(4, getArmIndexFor(4, 1)), true);
-        world.setBaseMask(-2, 0, 0, roundedMask);
     }
 
     //
@@ -177,13 +148,10 @@ function init()
         const gutterMaterial = new THREE.MeshStandardMaterial({color: 0xd9822b, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
         // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
-        // the first blocks live in chunk (0, 0, 0), the rounded test block at x = -2 in the chunk next to it
-        chunkRenderer.rebuildChunk(0, 0, 0);
-        chunkRenderer.rebuildChunk(-1, 0, 0);
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
-        // for example : voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
-        // or : voxel.randomizeBlock(0, 0, 0) ; voxel.randomizeBlock(0, 0, 0, 0.5) for more arms ; voxel.randomizeBlock(0, 0, 0, 0) to clear them
+        // the world starts empty, so press T first to make blocks, or place one : voxel.world.setBlock(1, 0, 0, 1); voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
+        // or, for a block that exists : voxel.randomizeBlock(0, 0, 0) ; voxel.randomizeBlock(0, 0, 0, 0.5) for more arms ; voxel.randomizeBlock(0, 0, 0, 0) to clear them
         // randomizeBlock gives a solid block a random base mask (armChance is the chance of each of the 24 arms, 0.2 by default) and redraws it and its neighbours
         // it returns the new mask, or false when the block is air
         function randomizeBlock(x, y, z, armChance = 0.5)
