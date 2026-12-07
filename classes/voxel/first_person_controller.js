@@ -2,7 +2,7 @@ import * as THREE from "three";
 import {snapToAxis, tryStep, findFreeCell} from "./player_movement.js";
 
 // first person camera : free look with the arrow keys (yaw and pitch, no mouse : pointer lock proved erratic), grid movement
-// WASD = one cell along the nearest axis of where the camera looks / its right side, Space = up, C = down
+// WASD = one cell along the nearest horizontal axis of where the camera looks / its right side, Space = up, C = down
 // while the camera slides to the next cell, movement input is ignored (look is not)
 // touch input is planned but not implemented
 export class FirstPersonController
@@ -73,14 +73,15 @@ export class FirstPersonController
         // key events on the physical key, like the rest of the project
         if(e.code.startsWith("Arrow")){this.#held.add(e.code); e.preventDefault(); return;}
         let direction = null;
-        const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.#camera.quaternion);
-        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.#camera.quaternion);
+        // horizontal plane only : built from the yaw alone, so aiming up or down never changes where W goes (and straight up/down is not a degenerate case)
+        const forward = new THREE.Vector3(-Math.sin(this.#yaw), 0, -Math.cos(this.#yaw));
+        const right = new THREE.Vector3(Math.cos(this.#yaw), 0, -Math.sin(this.#yaw));
         switch(e.code)
         {
-            case "KeyW": direction = snapToAxis(forward.x, forward.y, forward.z); break;
-            case "KeyS": direction = snapToAxis(-forward.x, -forward.y, -forward.z); break;
-            case "KeyD": direction = snapToAxis(right.x, right.y, right.z, true); break;
-            case "KeyA": direction = snapToAxis(-right.x, -right.y, -right.z, true); break;
+            case "KeyW": direction = snapToAxis(forward.x, 0, forward.z, true); break;
+            case "KeyS": direction = snapToAxis(-forward.x, 0, -forward.z, true); break;
+            case "KeyD": direction = snapToAxis(right.x, 0, right.z, true); break;
+            case "KeyA": direction = snapToAxis(-right.x, 0, -right.z, true); break;
             case "Space": direction = [0, 1, 0]; e.preventDefault(); break;
             case "KeyC": direction = [0, -1, 0]; break;
             default: return;
