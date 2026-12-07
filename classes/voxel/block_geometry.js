@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import polygonClipping from "polygon-clipping";
 import {FACE_NORMALS, EDGES, getArmDirection, getArmTargetFace, getArmIndexFor, getEdgeIndex} from "./cube_topology.js";
-import {getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
+import {getTubeBitIndex, getArmBitIndex, getCarveBitIndex, hasBit} from "./mask.js";
 import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 
 // pitFaces is TEMPORARY : the faces that get a hemisphere-like pit in their center, and nothing else
@@ -921,7 +921,9 @@ function generateShellGeometry(mask, settings)
     // the trough's profile : a vertical wall down to wallDepth, a slope in to the flat floor at the full depth (the radius), which is floorInset narrower on each side
     // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
     // kept clear of the arms and the pit by half a gutter radius : at exactly 0.5 minus the radius the strip's edge lies along the arms' edges, which polygon-clipping cannot cut
-    const roundRadius = Math.min(settings.roundRadius, 0.5 - 1.5 * radius);
+    // a block with a tube also keeps clear of the tube's entrance, which is as wide as the tube radius
+    const hasTubes = (mask & 0b111111n) !== 0n;
+    const roundRadius = Math.min(settings.roundRadius, 0.5 - 1.5 * Math.max(radius, hasTubes ? settings.tubeRadius : 0));
     const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
     const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
     // points that coincide are dropped, so a profile without a slope is the plain rectangle
@@ -994,13 +996,16 @@ function generateShellGeometry(mask, settings)
         }
 
         // the pit's disc, in the center of a face with arms, or of a face asked for in pitFaces
-        if(hasArm || settings.pitFaces.includes(face))
+        // a face with a tube has the tube's entrance instead, the same polygon as wide as the tube radius : the trough builder makes it a funnel (a wall, a slope and a flat floor), and arms on the face run into it
+        const hasTube = hasBit(mask, getTubeBitIndex(face));
+        if(hasArm || hasTube || settings.pitFaces.includes(face))
         {
+            const discRadius = hasTube ? settings.tubeRadius : radius;
             const disc = [];
             for(let j = 0; j < around; j++)
             {
                 const [directionU, directionV] = getDirection(2 * Math.PI * j / around);
-                disc.push([radius * directionU, radius * directionV]);
+                disc.push([discRadius * directionU, discRadius * directionV]);
             }
             shapesByFace[face].push(disc);
             openingsByFace[face].push(disc);

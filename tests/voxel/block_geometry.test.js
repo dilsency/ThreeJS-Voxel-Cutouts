@@ -1,6 +1,6 @@
 import {describe, it, expect, vi} from "vitest";
 import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
-import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
+import {getTubeBitIndex, getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
 import {getArmIndexFor, getEdgeIndex, EDGES as EDGES_FOR_TEST} from "../../classes/voxel/cube_topology.js";
 import {createSeededRandom} from "./seeded_random.js";
 
@@ -1060,6 +1060,78 @@ describe("generateBlockGeometry, roundRadius far above what fits", () =>
         for(const roundRadius of [0.3, 0.4, 0.45, 0.5, 2])
         {
             const geometry = generateBlockGeometry(mask, {gutterRadius: 0.1, roundedEdges: [0, 5, 11], roundRadius});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+});
+
+describe("generateBlockGeometry with trough : tubes, the funnel", () =>
+{
+    const options = {gutterRadius: 0.1, segments: 4};
+    const tubeMask = (...faces) => faces.reduce((mask, face) => getMaskWithBit(mask, getTubeBitIndex(face), true), 0n);
+    const positionsOf = (geometry) => Array.from({length: geometry.getAttribute("position").count}, (_, i) => [0, 1, 2].map((axis) => geometry.getAttribute("position").getComponent(i, axis)));
+
+    it("is closed, with unit normals, inside the unit cube, for a single tube", () =>
+    {
+        const geometry = generateBlockGeometry(tubeMask(4), options);
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("draws a funnel as wide as the tube radius, not the pit : the flat floor reaches tubeRadius minus the inset", () =>
+    {
+        // the floor is at z = 0.5 - gutterRadius ; its corners are the polygon pulled in by floorInset (0.05), along the corners' bisectors
+        const corners = options.segments * 2;
+        const expected = 0.25 - 0.05 / Math.cos(Math.PI / corners);
+        const onFloor = positionsOf(generateBlockGeometry(tubeMask(4), options)).filter(([x, y, z]) => Math.abs(z - 0.4) < 1e-6);
+        expect(onFloor.length).toBeGreaterThan(0);
+        expect(Math.max(...onFloor.map(([x, y]) => Math.hypot(x, y)))).toBeCloseTo(expected, 5);
+    });
+
+    it("is closed for a tube on each face, for every pair of faces, and for all six", () =>
+    {
+        for(let face = 0; face < 6; face++)
+        {
+            for(const count of getEdgeUseCounts(generateBlockGeometry(tubeMask(face), options)).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+        for(const faces of [[0, 1], [0, 2], [2, 3], [4, 5], [0, 1, 2, 3, 4, 5]])
+        {
+            for(const count of getEdgeUseCounts(generateBlockGeometry(tubeMask(...faces), options)).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+
+    it("is closed with arms on the tube's face, a carve bit, and a rounded edge", () =>
+    {
+        const withArm = getMaskWithBit(tubeMask(4), getArmBitIndex(4, 0), true);
+        const withArms = getMaskWithBit(getMaskWithBit(withArm, getArmBitIndex(4, 2), true), getArmBitIndex(4, 3), true);
+        const withLip = getMaskWithBit(getMaskWithBit(getMaskWithBit(tubeMask(0), getArmBitIndex(0, getArmIndexFor(0, 2)), true), getArmBitIndex(2, getArmIndexFor(2, 0)), true), getCarveBitIndex(getEdgeIndex(0, 2)), true);
+        for(const [mask, settings] of [[withArm, options], [withArms, options], [withLip, options], [tubeMask(0, 2), {...options, roundedEdges: [getEdgeIndex(1, 3)]}]])
+        {
+            for(const count of getEdgeUseCounts(generateBlockGeometry(mask, settings)).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+
+    it("does not throw, and stays closed, when roundRadius is as large as it can be on a block with tubes", () =>
+    {
+        for(const roundRadius of [0.2, 0.3, 0.4, 0.5])
+        {
+            const geometry = generateBlockGeometry(tubeMask(0, 2, 4), {...options, roundedEdges: [getEdgeIndex(0, 2), getEdgeIndex(1, 4)], roundRadius});
             for(const count of getEdgeUseCounts(geometry).values())
             {
                 expect(count).toBe(2);
