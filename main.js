@@ -4,6 +4,7 @@
 // imports
 // base
 import * as THREE from "three";
+import {FirstPersonController} from "./classes/voxel/first_person_controller.js";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
 import {GUI} from "three/addons/libs/lil-gui.module.min.js";
 // voxel
@@ -26,6 +27,7 @@ var clockTimeElapsed = 0;
 var cameraPivot;
 var camera;
 var controls;
+var firstPerson;
 
 // voxel
 var world;
@@ -152,6 +154,10 @@ function init()
         // the ramps of concave corners use the gutter material ; pass a third material to color them (each ramp face gets a darker shade of it)
         chunkRenderer = new ChunkRenderer(scene, world, meshCache, material, gutterMaterial);
         tunnelOverlay = new TunnelOverlay(world);
+        firstPerson = new FirstPersonController(camera, renderer.domElement, world);
+        // first person is the default ; the checkbox in the panel switches back to orbiting
+        firstPerson.setEnabled(true);
+        controls.enabled = false;
 
         // TEMPORARY : lets the browser console reach the world and the renderer, to try rebuilds by hand
         // the world starts empty, so press T first to make blocks, or place one : voxel.world.setBlock(1, 0, 0, 1); voxel.world.setBaseMask(1, 0, 0, voxel.getMaskWithBit(0n, voxel.getArmBitIndex(4, 0), true)); voxel.chunkRenderer.rebuildBlock(1, 0, 0);
@@ -414,6 +420,7 @@ function init()
         gutter.add(geometrySettings, "troughInsetFraction", 0, 0.7, 0.05).onChange(apply);
         const tubes = gui.addFolder("Tubes");
         // the x-ray view : the tunnels of the chunk the camera is in, as plain pipes drawn on top of everything
+        gui.add({firstPerson: true}, "firstPerson").name("first person camera (WASD, arrows, Space/C)").onChange((on) => { firstPerson.setEnabled(on); controls.enabled = !on; });
         tubes.add({showTunnels: false}, "showTunnels").name("show tunnels (x-ray)").onChange((enabled) => { tunnelOverlay.setEnabled(enabled); });
         tubes.add(geometrySettings, "tubeRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (tube alone)").onChange(apply);
         tubes.add(geometrySettings, "funnelRadiusFactor", 1, 4, 0.1).name("hole radius x gutter (with trough)").onChange(apply);
@@ -456,10 +463,11 @@ function update()
     updateEntityComponentSystem();
 
     //
-    controls.update();
+    if(firstPerson.enabled){firstPerson.update(clockTimeDelta);}
+    else{controls.update();}
 
     // the tunnels follow the chunk the camera orbits around (its target) : orbiting moves the camera itself across chunk borders, and the tunnels must not vanish then
-    tunnelOverlay.update(controls.target);
+    tunnelOverlay.update(firstPerson.enabled ? camera.position : controls.target);
 
     // must be last
     // the tunnels are a second pass : the depth buffer is cleared, so they are always on top of the blocks, and they still hide each other
