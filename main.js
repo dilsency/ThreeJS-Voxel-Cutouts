@@ -205,6 +205,36 @@ function init()
             return solidCount;
         }
 
+        // makes the cells of a footprint at the chunk's low corner solid or air at random, one horizontal slice at a time from the lowest y, then redraws the chunk once
+        // the lowest slice is solid with the chance baseChance (0.8) ; the second slice starts at secondChance (0.5) and each slice above that is lower by chanceDrop (0.05) ; a cell above the lowest slice can only be solid when the cell under it is solid, otherwise it stays air
+        // size is the side of the footprint in cells, 8 by default ; layers is how many slices, 8 by default (the whole chunk is 16) ; the chance never goes below 0
+        // cells in the region are all set (solid or air), so the region is replaced ; blocks outside it are left alone
+        function randomizeChunkLayers(cx, cy, cz, baseChance = 0.8, secondChance = 0.5, chanceDrop = 0.05, size = 8, layers = 8)
+        {
+            const chunkSize = 16;
+            let solidCount = 0;
+            for(let ly = 0; ly < layers; ly++)
+            {
+                const chance = ly === 0 ? baseChance : Math.max(0, secondChance - chanceDrop * (ly - 1));
+                for(let lz = 0; lz < size; lz++)
+                {
+                    for(let lx = 0; lx < size; lx++)
+                    {
+                        const x = cx * chunkSize + lx;
+                        const y = cy * chunkSize + ly;
+                        const z = cz * chunkSize + lz;
+                        // the slice below is already decided, so the cell under this one can be asked
+                        const supported = ly === 0 || world.isSolid(x, y - 1, z);
+                        const isSolid = supported && Math.random() < chance;
+                        world.setBlock(x, y, z, isSolid ? 1 : 0);
+                        if(isSolid){solidCount++;}
+                    }
+                }
+            }
+            rebuildChunkAndBorders(cx, cy, cz);
+            return solidCount;
+        }
+
         // gives every solid block of a chunk a random request of rounded edges, then redraws the chunk once
         // edgeChance is the chance of each of the 12 edges of each block, 0.2 by default ; which of them are really rounded still depends on the neighbours (see computeRoundedEdges)
         function randomizeChunkRoundedEdges(cx, cy, cz, edgeChance = 0.2)
@@ -254,22 +284,9 @@ function init()
                 chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
             }
         }
-        window.voxel = {tunnelOverlay, scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkRoundedEdges, randomizeChunkTubes};
+        window.voxel = {tunnelOverlay, scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkLayers, randomizeChunkRoundedEdges, randomizeChunkTubes};
 
-        // TEMPORARY : keys that randomize chunk (0, 0, 0)
-        //   R : the arm masks of all blocks
-        //   T : which cells are solid and which are air
-        //   E : the rounded edges of all blocks
-        //   Y : the tubes of all blocks (press T first, there are no blocks at the start)
-        // they are ignored while a modifier is held, so that the browser's own shortcuts (Ctrl+R or Cmd+R reloads the page) still work, and when the key is held down
-        window.addEventListener("keydown", (event) =>
-        {
-            if(event.repeat || event.ctrlKey || event.metaKey || event.altKey){return;}
-            if(event.code === "KeyR"){randomizeChunk(0, 0, 0);}
-            else if(event.code === "KeyT"){randomizeChunkSolidity(0, 0, 0);}
-            else if(event.code === "KeyE"){randomizeChunkRoundedEdges(0, 0, 0);}
-            else if(event.code === "KeyY"){randomizeChunkTubes(0, 0, 0);}
-        });
+        // the randomize functions are buttons in the settings panel (the "Randomize chunk" folder), so they work on a phone too
     }
 
     //
@@ -295,6 +312,13 @@ function init()
             chunkRenderer.rebuildAllChunks();
         };
         const gui = new GUI({title: "Geometry settings"});
+        // TEMPORARY : buttons that randomize chunk (0, 0, 0), in this order : there are no blocks at the start, so "blocks" comes first
+        const randomize = gui.addFolder("Randomize chunk");
+        randomize.add({run: () => window.voxel.randomizeChunkSolidity(0, 0, 0)}, "run").name("blocks (solid or air)");
+        randomize.add({run: () => window.voxel.randomizeChunkLayers(0, 0, 0)}, "run").name("blocks (layers, growing up)");
+        randomize.add({run: () => window.voxel.randomizeChunk(0, 0, 0)}, "run").name("arms (gutters)");
+        randomize.add({run: () => window.voxel.randomizeChunkRoundedEdges(0, 0, 0)}, "run").name("rounded edges");
+        randomize.add({run: () => window.voxel.randomizeChunkTubes(0, 0, 0)}, "run").name("tubes");
         const gutter = gui.addFolder("Gutters");
         gutter.add(geometrySettings, "gutterRadius", 0.02, 0.2, 0.01).onChange(apply);
         gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);

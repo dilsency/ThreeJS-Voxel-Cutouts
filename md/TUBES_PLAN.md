@@ -10,7 +10,7 @@
 
 **Spec:** `md/TUBES_DESIGN.md` (approved 2026-12-07).
 
-**Status (2026-12-07): all tasks built, 241 tests.**
+**Status (2026-12-07): all tasks built, 243 tests.**
 
 **Later, not in this plan (decided 2026-12-07):** drawing all tubes of a chunk on top of everything is a separate overlay, independent of the blocks and of the mesh cache: one object per chunk, built from the tube bits (later from the channel graph), with a material that has `depthTest: false` and a high `renderOrder`. The tube shaft in the block mesh stays an ordinary part of the gutter group, so nothing here prepares for it.
 
@@ -20,7 +20,7 @@
 - `DEFAULT_GEOMETRY_OPTIONS.tubeRadiusFactor` is 1: the tube radius is the gutter radius times it (changed 2026-12-07, was `tubeRadius` 0.25); the panel keeps the factor for testing. New option `shaftDepth`, default 0.3 (changed 2026-12-07 with the cylinder).
 - Tube radius kept two gutter radii short of the edge and never below the gutter radius. Entrance polygon: `settings.segments * 2` corners, the same cut as the pit disc. `shaftRadius = 0.6 * tubeRadius`, clamped to stay inside the flat floor.
 - Interior uses the gutter group (material 1, after `builder.markGutterStart()`).
-- The tubes are randomized by their own key (`Y`). `R` keeps randomizing arms only and never touches tube bits.
+- The tubes are randomized by their own button in the panel (first the `Y` key, moved to the "Randomize chunk" folder). The arms button keeps randomizing arms only and never touches tube bits.
 - Style: Allman braces (opening brace and `else` on their own lines). Existing code and comments style as in `block_geometry.js`.
 - Cache and canonical key code does not change. `getRandomBaseMask(armChance, random)` callers keep working (new parameter goes last, default 0).
 - Dev setup: edit with the Edit/Write tools (not `sed -i`, see `md/GOTCHAS.md`). Docs in `md/` are copied to the Syncthing `threejs` folder after every edit.
