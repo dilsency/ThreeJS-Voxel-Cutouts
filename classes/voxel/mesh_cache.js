@@ -45,6 +45,14 @@ export class MeshCache
         return {geometry, rotation};
     }
 
+    // forgets every shape and frees their geometries, so the next get generates them again (for when the generator's settings changed)
+    // whoever drew the old geometries must be rebuilt, since their buffers are gone : call ChunkRenderer.rebuildAllChunks after this
+    clear()
+    {
+        for(const geometry of this.#geometries.values()){geometry.dispose();}
+        this.#geometries.clear();
+    }
+
     // the number of shapes generated so far
     get size()
     {

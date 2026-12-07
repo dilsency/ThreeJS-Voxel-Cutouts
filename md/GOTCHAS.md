@@ -44,6 +44,7 @@ Things that surprised us, or that will surprise the next person. Each entry says
 ## Tools and setup
 
 - **The dev server can miss edits made with `sed -i`.** Vite's file watcher ignores some in-place writes, so the page shows stale geometry. `touch` the file afterwards.
+- **The settings panel (lil-gui, from `three/addons/libs/lil-gui.module.min.js`) changes the generator settings live.** In `main.js`, `geometrySettings` feeds the mesh cache's generator. A slider calls `MeshCache.clear()` (disposes the geometries) and `ChunkRenderer.rebuildAllChunks()`. Anything that holds a cached geometry must be rebuilt after a clear, or it draws freed buffers.
 - **`SHOW_WIREFRAME` is a user toggle in `chunk_renderer.js`.** Do not commit it switched on by accident.
 - **Large shell heredocs can fail.** Write the script with the editor tool and run it with node.
 - **The Playwright browser can only save screenshots under the working directory's `.playwright-mcp` folder.**

@@ -1051,3 +1051,19 @@ describe("generateBlockGeometry with trough : the rounded bend of an outside edg
         expect(withZero.getAttribute("position").count).toBe(mitred.getAttribute("position").count);
     });
 });
+
+describe("generateBlockGeometry, roundRadius far above what fits", () =>
+{
+    it("does not throw, and stays closed, for a round radius at or above 0.5 minus the gutter radius, with arms", () =>
+    {
+        const mask = getMaskWithBit(getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(4, 0), true), getArmBitIndex(4, 2), true), getArmBitIndex(0, 3), true);
+        for(const roundRadius of [0.3, 0.4, 0.45, 0.5, 2])
+        {
+            const geometry = generateBlockGeometry(mask, {gutterRadius: 0.1, roundedEdges: [0, 5, 11], roundRadius});
+            for(const count of getEdgeUseCounts(geometry).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+});

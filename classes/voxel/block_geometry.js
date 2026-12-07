@@ -12,7 +12,7 @@ import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
 export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
 // lipRadius, lipSegments : the bend where the two troughs of an outside edge meet (an edge with the carve bit and an arm on its faces, see getLipEdges) is rounded : the inside of the bend is a quarter circle of lipRadius, drawn as lipSegments flat pieces ; the radius is kept under 0.5 minus twice the gutter radius
-// roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus the gutter radius, so the rounding stays clear of the arms and the pit
+// roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus one and a half gutter radii, so the rounding stays clear of the arms and the pit
 // rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (at least 1 ; with an odd number the middle face crosses the mitre line, so it is built as two coplanar pieces, one per half)
 // the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
 
@@ -920,7 +920,8 @@ function generateShellGeometry(mask, settings)
     // the cross-section at a cube edge : the groove's half-circle, or with trough a rectangle as wide as the slot and as deep as the trough
     // the trough's profile : a vertical wall down to wallDepth, a slope in to the flat floor at the full depth (the radius), which is floorInset narrower on each side
     // without a slope (wallDepth equal to the radius) there is no inset, since nothing would join the floor to the wall
-    const roundRadius = Math.min(settings.roundRadius, 0.5 - radius);
+    // kept clear of the arms and the pit by half a gutter radius : at exactly 0.5 minus the radius the strip's edge lies along the arms' edges, which polygon-clipping cannot cut
+    const roundRadius = Math.min(settings.roundRadius, 0.5 - 1.5 * radius);
     const wallDepth = radius * Math.min(Math.max(settings.troughWallFraction, 0), 1);
     const floorInset = (radius - wallDepth > 1e-9) ? radius * Math.min(Math.max(settings.troughInsetFraction, 0), 0.9) : 0;
     // points that coincide are dropped, so a profile without a slope is the plain rectangle

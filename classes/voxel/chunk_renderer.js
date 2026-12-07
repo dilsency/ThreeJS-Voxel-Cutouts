@@ -96,6 +96,16 @@ export class ChunkRenderer
         }
     }
 
+    // redraws every chunk that has something drawn, for when the cache's shapes changed
+    rebuildAllChunks()
+    {
+        for(const chunkKey of [...this.#chunkObjects.keys()])
+        {
+            const [cx, cy, cz] = chunkKey.split(",").map(Number);
+            this.rebuildChunk(cx, cy, cz);
+        }
+    }
+
     // call after a block's id, base mask or rounded edges were changed in the world
     onBlockChanged(x, y, z)
     {

@@ -435,3 +435,25 @@ describe("ChunkRenderer.dispose", () =>
         expect(disposed).toBe(false);
     });
 });
+
+describe("ChunkRenderer.rebuildAllChunks", () =>
+{
+    it("redraws every chunk that had something drawn, with the cache's new geometries", () =>
+    {
+        const {scene, world, cache, renderer} = createSetup();
+        world.setBlock(1, 0, 0, 1);
+        world.setBaseMask(1, 0, 0, armMask(2, 0));
+        world.setBlock(-20, 0, 0, 1);
+        renderer.rebuildBlock(1, 0, 0);
+        renderer.rebuildBlock(-20, 0, 0);
+        const before = scene.children.filter((child) => child.isInstancedMesh).map((mesh) => mesh.geometry);
+        cache.clear();
+        renderer.rebuildAllChunks();
+        const after = scene.children.filter((child) => child.isInstancedMesh);
+        expect(after.length).toBe(before.length);
+        expect(getDrawn(scene, cache).shapedBlockCount).toBe(1);
+        expect(getDrawn(scene, cache).plainCubeCount).toBe(1);
+        // the shaped block is drawn from a freshly generated geometry
+        expect(after.some((mesh) => before.includes(mesh.geometry) && mesh.geometry !== cache.get(0n).geometry)).toBe(false);
+    });
+});

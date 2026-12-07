@@ -5,10 +5,12 @@
 // base
 import * as THREE from "three";
 import {OrbitControls} from "three/addons/controls/OrbitControls.js";
+import {GUI} from "three/addons/libs/lil-gui.module.min.js";
 // voxel
 import {World} from "./classes/voxel/world.js";
 import {getArmBitIndex, getMaskWithBit, getRandomBaseMask} from "./classes/voxel/mask.js";
 import {MeshCache} from "./classes/voxel/mesh_cache.js";
+import {generateBlockGeometry, DEFAULT_GEOMETRY_OPTIONS} from "./classes/voxel/block_geometry.js";
 import {ChunkRenderer, SHOW_WIREFRAME} from "./classes/voxel/chunk_renderer.js";
 import {EDGES, getArmIndexFor} from "./classes/voxel/cube_topology.js";
 
@@ -28,6 +30,8 @@ var controls;
 var world;
 var meshCache;
 var chunkRenderer;
+// the generator's settings, changed live by the settings panel (see initSettingsPanel)
+var geometrySettings = {...DEFAULT_GEOMETRY_OPTIONS};
 
 //
 init();
@@ -165,7 +169,7 @@ function init()
         console.log("init chunk renderer");
 
         //
-        meshCache = new MeshCache();
+        meshCache = new MeshCache((mask, roundedEdges) => generateBlockGeometry(mask, {...geometrySettings, roundedEdges}));
         // the solid surface is pushed back a little in depth, so the wireframe lines on top of it do not flicker
         // this only changes the depth test, never the vertex data ; it is only needed while the wireframe is shown
         const material = new THREE.MeshStandardMaterial({color: 0xb0b0b0, polygonOffset: SHOW_WIREFRAME, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
@@ -286,6 +290,34 @@ function init()
     initLighting();
     initWorld();
     initChunkRenderer();
+
+    // the settings panel : sliders for the geometry settings, which empty the cache and redraw every chunk when changed
+    function initSettingsPanel()
+    {
+        const apply = () =>
+        {
+            meshCache.clear();
+            chunkRenderer.rebuildAllChunks();
+        };
+        const gui = new GUI({title: "Geometry settings"});
+        const gutter = gui.addFolder("Gutters");
+        gutter.add(geometrySettings, "gutterRadius", 0.02, 0.2, 0.01).onChange(apply);
+        gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);
+        gutter.add(geometrySettings, "troughInsetFraction", 0, 0.9, 0.05).onChange(apply);
+        const lip = gui.addFolder("Lip (outside edge)");
+        lip.add(geometrySettings, "lipRadius", 0, 0.3, 0.01).onChange(apply);
+        lip.add(geometrySettings, "lipSegments", 1, 12, 1).onChange(apply);
+        const ramp = gui.addFolder("Ramp (inside corner)");
+        ramp.add(geometrySettings, "rampSegments", 1, 8, 1).onChange(apply);
+        const rounded = gui.addFolder("Rounded edges");
+        rounded.add(geometrySettings, "roundRadius", 0.05, 0.4, 0.01).onChange(apply);
+        rounded.add(geometrySettings, "roundSegments", 2, 12, 1).onChange(apply);
+        gui.add({reset: () => { Object.assign(geometrySettings, DEFAULT_GEOMETRY_OPTIONS); gui.controllersRecursive().forEach((controller) => controller.updateDisplay()); apply(); }}, "reset").name("Reset to defaults");
+        // the panel starts folded away, so it does not cover the scene
+        gui.close();
+        return gui;
+    }
+    initSettingsPanel();
 
     //
     update();

@@ -185,3 +185,42 @@ describe("MeshCache with rounded edges", () =>
         }
     });
 });
+
+describe("MeshCache.clear", () =>
+{
+    it("forgets the shapes, disposes their geometries, and generates again on the next get", () =>
+    {
+        const {generator, calls} = makeCountingGenerator();
+        const cache = new MeshCache(generator);
+        const first = cache.get(oneArm).geometry;
+        let disposed = 0;
+        first.addEventListener("dispose", () => { disposed++; });
+        cache.clear();
+        expect(cache.size).toBe(0);
+        expect(disposed).toBe(1);
+        const second = cache.get(oneArm).geometry;
+        expect(calls.length).toBe(2);
+        expect(second).not.toBe(first);
+    });
+
+    it("keeps the shared plain cube", () =>
+    {
+        const cache = new MeshCache(makeCountingGenerator().generator);
+        const plain = cache.get(0n).geometry;
+        let disposed = 0;
+        plain.addEventListener("dispose", () => { disposed++; });
+        cache.clear();
+        expect(cache.get(0n).geometry).toBe(plain);
+        expect(disposed).toBe(0);
+    });
+
+    it("uses the generator's new settings afterwards", () =>
+    {
+        let settings = {gutterRadius: 0.1};
+        const cache = new MeshCache((mask) => generateBlockGeometry(mask, {...settings}));
+        const before = cache.get(oneArm).geometry.getAttribute("position").count;
+        settings = {gutterRadius: 0.1, segments: 8, style: "shell"};
+        cache.clear();
+        expect(cache.get(oneArm).geometry.getAttribute("position").count).not.toBe(before);
+    });
+});
