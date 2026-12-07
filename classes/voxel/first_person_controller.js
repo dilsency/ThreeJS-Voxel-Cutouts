@@ -24,6 +24,8 @@ export class FirstPersonController
     #held = new Set();
     // #endregion privates
 
+    // the camera is this much above the cell the player stands in ; collision only ever looks at the cell, so the eye never counts as closer to the block above
+    eyeHeight = 0.3;
     slideDuration = 0.18;
     // radians per second while an arrow key is held
     lookSpeed = 1.6;
@@ -49,7 +51,7 @@ export class FirstPersonController
         {
             // start in a free cell, looking where the camera already looks
             this.#cell = findFreeCell(this.#world, Math.round(this.#camera.position.x), Math.round(this.#camera.position.z));
-            this.#camera.position.set(...this.#cell);
+            this.#camera.position.set(this.#cell[0], this.#cell[1] + this.eyeHeight, this.#cell[2]);
             const euler = new THREE.Euler().setFromQuaternion(this.#camera.quaternion, "YXZ");
             this.#yaw = euler.y;
             this.#pitch = euler.x;
@@ -89,7 +91,7 @@ export class FirstPersonController
         if(target == null){return;}
         this.#cell = target;
         this.#from.copy(this.#camera.position);
-        this.#to.set(...target);
+        this.#to.set(target[0], target[1] + this.eyeHeight, target[2]);
         this.#slideTime = 0;
         this.#sliding = true;
     }
