@@ -10,7 +10,8 @@ import {getMaskWithoutRoundedEdgeBits} from "./rounded_edges.js";
 //   "trough" (the default, and the main way) : the faces with the openings cut out of them, plus vertical walls and a flat floor as deep as gutterRadius under every opening, with rectangular notches ; works for any arm data, and the mesh is closed
 //   "shell" (a debug view) : only the faces with the openings cut out, no walls or floor, so the mesh is open
 //   "swept" (not expected to be used in the future) : the gutters as round swept rings with a dome pit ; only a single arm or a pair of opposite arms per face, other masks fall back to the trough
-export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+export const DEFAULT_GEOMETRY_OPTIONS = { gutterRadius: 0.1, tubeRadius: 0.25, segments: 4, pitFaces: [], style: "trough", troughWallFraction: 0.5, troughInsetFraction: 0.5, rampSegments: 3, lipRadius: 0.1, lipSegments: 4, roundedEdges: [], roundRadius: 0.2, roundSegments: 4 };
+// lipRadius, lipSegments : the bend where the two troughs of an outside edge meet (an edge with the carve bit and an arm on its faces, see getLipEdges) is rounded : the inside of the bend is a quarter circle of lipRadius, drawn as lipSegments flat pieces ; the radius is kept under 0.5 minus twice the gutter radius
 // roundedEdges : the cube's edges that are rounded, as indices into EDGES (a quarter circle of roundRadius, drawn as roundSegments flat pieces with smooth normals) ; the arms that run into a rounded edge are left out, with the carve of that edge ; roundRadius is kept under 0.5 minus the gutter radius, so the rounding stays clear of the arms and the pit
 // rampSegments : how many flat faces the curved ramp of a concave corner has, from the floor trough's floor to the wall trough's floor (at least 1 ; with an odd number the middle face crosses the mitre line, so it is built as two coplanar pieces, one per half)
 // the trough's profile : the wall is vertical down to troughWallFraction of the depth (1 : no slope), then slopes in to a flat floor that is troughInsetFraction of the radius narrower on each side (at most 0.9)
@@ -790,6 +791,97 @@ function addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, rampS
 }
 // #endregion ramps
 
+// #region lips
+// the edges that get a rounded bend : the carve edges that are not ramps, so at least one of the two faces has an arm of its own (an outside corner, where the two troughs meet)
+// it needs a slope or a wall in the profile : without a wall the corner would have no flat start for the arc
+function getLipEdges(mask, rampEdges, wallDepth)
+{
+    const edges = new Set();
+    if(!(wallDepth > 1e-9)){return edges;}
+    for(const edge of EDGES.keys())
+    {
+        if(hasBit(mask, getCarveBitIndex(edge)) && !rampEdges.has(edge))
+        {
+            edges.add(edge);
+        }
+    }
+    return edges;
+}
+
+// the bend of an outside edge : the two troughs would meet on the mitre plane, in a sharp inside corner (the solid left between them is da >= h and db >= h, with da and db the depths below the two faces and h the depth of the profile there)
+// with a rounded bend the solid's corner is cut away by a quarter circle around (h + radius, h + radius), tangent to both floors, so the two troughs stop radius further out (getPosition shifts them by depth + radius) and this fills in between
+// the profile has a slice at each of its points below the surface (the foot of the wall, the two ends of the floor, the foot of the other wall), each with its own h ; between two slices the arcs are joined by quads, and each end gets a fan in the plane of its wall
+// the normals are those of the flat pieces, so the bend reads as a curve like the ramp does
+function addLipFillets(builder, lipEdges, troughRing, lipRadius, lipSegments)
+{
+    const slices = troughRing.filter(([across, depth]) => depth < -1e-9).map(([across, depth]) => ({z: across, h: -depth}));
+    if(slices.length < 2){return;}
+    const pieces = Math.max(1, Math.round(lipSegments));
+
+    for(const edge of lipEdges)
+    {
+        const [faceA, faceB] = EDGES[edge];
+        const axisA = Math.floor(faceA / 2);
+        const axisB = Math.floor(faceB / 2);
+        const axisC = 3 - axisA - axisB;
+        const signA = FACE_NORMALS[faceA][axisA];
+        const signB = FACE_NORMALS[faceB][axisB];
+        const toPosition = (da, db, z) =>
+        {
+            const position = [0, 0, 0];
+            position[axisA] = signA * (0.5 - da);
+            position[axisB] = signB * (0.5 - db);
+            position[axisC] = z;
+            return position;
+        };
+        // a point of the arc of a slice, and the direction away from the arc's center (out of the solid), as a world vector
+        const arcPoint = (slice, k) =>
+        {
+            const angle = (Math.PI / 2) * k / pieces;
+            const da = slice.h + lipRadius - lipRadius * Math.cos(angle);
+            const db = slice.h + lipRadius - lipRadius * Math.sin(angle);
+            const away = [0, 0, 0];
+            away[axisA] = -signA * (da - slice.h - lipRadius);
+            away[axisB] = -signB * (db - slice.h - lipRadius);
+            return {position: toPosition(da, db, slice.z), away: away};
+        };
+        const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        const normalize = (v) => { const length = Math.hypot(...v) || 1; return v.map((value) => value / length); };
+        const arcs = slices.map((slice) => Array.from({length: pieces + 1}, (unused, k) => arcPoint(slice, k)));
+
+        // between two slices : a quad for each piece of the arc, with its own flat normal (the part of the sphere-ish sweep that faces out of the solid)
+        for(let j = 0; j < slices.length - 1; j++)
+        {
+            for(let i = 0; i < pieces; i++)
+            {
+                const corners = [arcs[j][i], arcs[j][i + 1], arcs[j + 1][i + 1], arcs[j + 1][i]];
+                let normal = normalize(cross(sub(corners[2].position, corners[0].position), sub(corners[3].position, corners[1].position)));
+                const away = corners.reduce((sum, corner) => [sum[0] + corner.away[0], sum[1] + corner.away[1], sum[2] + corner.away[2]], [0, 0, 0]);
+                if(normal[0] * away[0] + normal[1] * away[1] + normal[2] * away[2] < 0){normal = normal.map((value) => -value);}
+                const ids = corners.map((corner) => builder.addVertex(corner.position, normal));
+                builder.addTriangle(ids[0], ids[1], ids[2]);
+                builder.addTriangle(ids[0], ids[2], ids[3]);
+            }
+        }
+
+        // the two ends, in the plane of the wall : a fan from the corner on the cube's edge to the arc
+        for(const end of [0, slices.length - 1])
+        {
+            const slice = slices[end];
+            const normal = [0, 0, 0];
+            normal[axisC] = slice.z > 0 ? -1 : 1;
+            const top = builder.addVertex(toPosition(0, 0, slice.z), normal);
+            const ids = arcs[end].map((point) => builder.addVertex(point.position, normal));
+            for(let k = 0; k < pieces; k++)
+            {
+                builder.addTriangle(top, ids[k], ids[k + 1]);
+            }
+        }
+    }
+}
+// #endregion lips
+
 // TEMPORARY test version, used by the skipInterior and trough options : the six faces with every opening cut out of them
 // with skipInterior nothing else is built, so the mesh is open ; with trough each opening also gets vertical walls and a flat floor (see the troughs region below)
 // it works for any arm data, including what generateBlockGeometry does not build yet
@@ -968,6 +1060,18 @@ function generateShellGeometry(mask, settings)
     if(settings.style === "trough")
     {
         addRampPockets(builder, rampEdges, radius, wallDepth, floorInset, settings.rampSegments);
+        // the rounded bends of the outside edges (see getLipEdges) ; the troughs on both sides stop lipRadius further out, see getPosition
+        const lipRadius = Math.max(0, Math.min(settings.lipRadius, 0.5 - 2 * radius));
+        const lipEdges = lipRadius > 1e-9 ? getLipEdges(mask, rampEdges, wallDepth) : new Set();
+        // lipBetween[a][b] : the edge between faces a and b has a rounded bend
+        const lipBetween = [0, 1, 2, 3, 4, 5].map(() => [0, 1, 2, 3, 4, 5].map(() => false));
+        for(const edge of lipEdges)
+        {
+            const [faceA, faceB] = EDGES[edge];
+            lipBetween[faceA][faceB] = true;
+            lipBetween[faceB][faceA] = true;
+        }
+        addLipFillets(builder, lipEdges, troughRing, lipRadius, settings.lipSegments);
 
         // armsMeet[a][b] : face a has an arm that exits through face b, and face b has an arm that exits through face a, so their troughs both reach the edge they share
         const armsExitTo = [0, 1, 2, 3, 4, 5].map((face) => [0, 1, 2, 3].filter((arm) => hasBit(mask, getArmBitIndex(face, arm))).map((arm) => getArmTargetFace(face, arm)));
@@ -996,6 +1100,8 @@ function generateShellGeometry(mask, settings)
             // with the same profile on both, that is the diagonal plane through the edge : a point on the edge, at a depth below the face, moves that far along the face, away from the edge
             // so the walls, the slopes and the floor of both troughs meet along the same lines, like the bend of a pipe
             const meetsNeighborTrough = (neighborAxis, sign) => armsMeet[face][2 * neighborAxis + (sign > 0 ? 0 : 1)];
+            // with a rounded bend the two troughs stop lipRadius further out than the mitre plane
+            const lipShift = (neighborAxis, sign) => (lipBetween[face][2 * neighborAxis + (sign > 0 ? 0 : 1)] ? lipRadius : 0);
             const getPosition = (u, v, down) =>
             {
                 let shiftedU = u;
@@ -1004,11 +1110,11 @@ function generateShellGeometry(mask, settings)
                 {
                     if(Math.abs(Math.abs(u) - 0.5) < 1e-9 && meetsNeighborTrough(axisU, u))
                     {
-                        shiftedU = u - Math.sign(u) * down;
+                        shiftedU = u - Math.sign(u) * (down + lipShift(axisU, u));
                     }
                     if(Math.abs(Math.abs(v) - 0.5) < 1e-9 && meetsNeighborTrough(axisV, v))
                     {
-                        shiftedV = v - Math.sign(v) * down;
+                        shiftedV = v - Math.sign(v) * (down + lipShift(axisV, v));
                     }
                 }
                 const position = [0, 0, 0];

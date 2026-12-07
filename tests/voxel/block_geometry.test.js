@@ -1,7 +1,7 @@
 import {describe, it, expect, vi} from "vitest";
 import {generateChannelCrossSection, generateBlockGeometry, generateLShapeSpikeGeometry} from "../../classes/voxel/block_geometry.js";
 import {getArmBitIndex, getCarveBitIndex, getMaskWithBit, getRandomBaseMask} from "../../classes/voxel/mask.js";
-import {getArmIndexFor, getEdgeIndex} from "../../classes/voxel/cube_topology.js";
+import {getArmIndexFor, getEdgeIndex, EDGES as EDGES_FOR_TEST} from "../../classes/voxel/cube_topology.js";
 import {createSeededRandom} from "./seeded_random.js";
 
 // #region helpers
@@ -976,5 +976,78 @@ describe("generateBlockGeometry with rounded edges that meet at a corner", () =>
         expect(volume([0, 5])).toBeLessThan(volume([0]));
         expect(volume([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toBeGreaterThan(0.9);
         expect(volume([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])).toBeLessThan(volume([0, 1, 2, 3, 4, 5]));
+    });
+});
+
+describe("generateBlockGeometry with trough : the rounded bend of an outside edge (lip)", () =>
+{
+    const options = {gutterRadius: 0.1, segments: 8};
+    // the edge between the +X face (0) and the +Y face (2), with an arm on each face toward it
+    const arms = getMaskWithBit(getMaskWithBit(0n, getArmBitIndex(0, getArmIndexFor(0, 2)), true), getArmBitIndex(2, getArmIndexFor(2, 0)), true);
+    const lipMask = getMaskWithBit(arms, getCarveBitIndex(getEdgeIndex(0, 2)), true);
+    const positionsOf = (geometry) => Array.from({length: geometry.getAttribute("position").count}, (_, i) => [0, 1, 2].map((axis) => geometry.getAttribute("position").getComponent(i, axis)));
+
+    it("is closed, with unit normals, inside the unit cube", () =>
+    {
+        const geometry = generateBlockGeometry(lipMask, options);
+        for(const count of getEdgeUseCounts(geometry).values())
+        {
+            expect(count).toBe(2);
+        }
+        expectUnitCubeBounds(geometry);
+        expectUnitNormals(geometry);
+    });
+
+    it("keeps the floors a lipRadius further from the edge than the mitred bend does", () =>
+    {
+        // the +Y floor lies at y = 0.4 (the gutter radius under the face) ; it reaches x = 0.5 - 0.1 - 0.1 with the lip and x = 0.5 - 0.1 without
+        const reach = (geometry) => Math.max(...positionsOf(geometry).filter(([x, y]) => Math.abs(y - 0.4) < 1e-6 && x > 0).map(([x]) => x));
+        expect(reach(generateBlockGeometry(arms, options))).toBeCloseTo(0.4, 5);
+        expect(reach(generateBlockGeometry(lipMask, options))).toBeCloseTo(0.3, 5);
+    });
+
+    it("reaches the same arc at every slice, so the bend is a quarter circle of lipRadius around the corner of the floors", () =>
+    {
+        const geometry = generateBlockGeometry(lipMask, {...options, lipRadius: 0.1, lipSegments: 4});
+        // the floor's slice (z = 0) : its arc points are at distance lipRadius from (0.5 - 0.2, 0.5 - 0.2)
+        const onArc = positionsOf(geometry).filter(([x, y, z]) => Math.abs(z - 0.05) < 1e-6 && x > 0.3 - 1e-6 && y > 0.3 - 1e-6 && x < 0.4 + 1e-6 && y < 0.4 + 1e-6 && Math.abs(Math.hypot(x - 0.4, y - 0.4) - 0.1) < 1e-5);
+        expect(onArc.length).toBeGreaterThanOrEqual(5);
+    });
+
+    it("is closed for a lip together with other arms and carves, and with other radii and segments", () =>
+    {
+        const more = getMaskWithBit(getMaskWithBit(lipMask, getArmBitIndex(4, 0), true), getArmBitIndex(1, 2), true);
+        for(const settings of [{...options}, {...options, lipRadius: 0.2, lipSegments: 1}, {...options, lipSegments: 7}, {...options, troughWallFraction: 1, troughInsetFraction: 0}])
+        {
+            for(const mask of [lipMask, more])
+            {
+                for(const count of getEdgeUseCounts(generateBlockGeometry(mask, settings)).values())
+                {
+                    expect(count).toBe(2);
+                }
+            }
+        }
+    });
+
+    it("is closed for every one of the 12 edges", () =>
+    {
+        for(let edge = 0; edge < 12; edge++)
+        {
+            const [faceF, faceG] = EDGES_FOR_TEST[edge];
+            let mask = getMaskWithBit(0n, getArmBitIndex(faceF, getArmIndexFor(faceF, faceG)), true);
+            mask = getMaskWithBit(mask, getArmBitIndex(faceG, getArmIndexFor(faceG, faceF)), true);
+            mask = getMaskWithBit(mask, getCarveBitIndex(edge), true);
+            for(const count of getEdgeUseCounts(generateBlockGeometry(mask, options)).values())
+            {
+                expect(count).toBe(2);
+            }
+        }
+    });
+
+    it("leaves a lipRadius of 0 as the mitred bend", () =>
+    {
+        const withZero = generateBlockGeometry(lipMask, {...options, lipRadius: 0});
+        const mitred = generateBlockGeometry(arms, options);
+        expect(withZero.getAttribute("position").count).toBe(mitred.getAttribute("position").count);
     });
 });

@@ -281,7 +281,8 @@ describe("computeCombinedMask, saddle", () =>
         const elsewhere = [armToward(1, 5), armToward(5, 1)];
         const {world, diagonal} = placePair(0, 2, ownLip, elsewhere);
         expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
-        expect(computeCombinedMask(world, ...diagonal)).toBe(maskWithArms(elsewhere));
+        // its own edge between those two faces is a free edge, so the arms there get the lip's carve bit
+        expect(computeCombinedMask(world, ...diagonal)).toBe(getMaskWithBit(maskWithArms(elsewhere), getCarveBitIndex(getEdgeIndex(1, 5)), true));
     });
 
     it("needs only one arm through the edge on each side", () =>
@@ -313,7 +314,8 @@ describe("computeCombinedMask, saddle", () =>
         computeCombinedMask(world, 0, 0, 0);
         expect(world.getBaseMask(0, 0, 0)).toBe(maskWithArms(ownLip));
         world.setBlock(...diagonal, 0);
-        expect(computeCombinedMask(world, 0, 0, 0)).toBe(maskWithArms(ownLip));
+        // the edge is free again : the arms are back, and so is the lip's carve bit
+        expect(computeCombinedMask(world, 0, 0, 0)).toBe(getMaskWithBit(maskWithArms(ownLip), getCarveBitIndex(getEdgeIndex(0, 2)), true));
     });
 
     it("works for each of the 12 edges", () =>
@@ -327,6 +329,57 @@ describe("computeCombinedMask, saddle", () =>
             const {world, diagonal} = placePair(faceF, faceG, own, other);
             expect(computeCombinedMask(world, 0, 0, 0)).toBe(0n);
             expect(computeCombinedMask(world, ...diagonal)).toBe(0n);
+        }
+    });
+});
+
+describe("computeCombinedMask, convex lip", () =>
+{
+    const armToward = (face, target) => [face, getArmIndexFor(face, target)];
+    const carveOf = (faceA, faceB) => getCarveBitIndex(getEdgeIndex(faceA, faceB));
+    const lone = (arms) =>
+    {
+        const world = new World();
+        world.setBlock(0, 0, 0, 1);
+        world.setBaseMask(0, 0, 0, maskWithArms(arms));
+        return world;
+    };
+
+    it("sets the carve bit of an edge when both faces have an arm toward it and the surroundings are air", () =>
+    {
+        const arms = [armToward(0, 2), armToward(2, 0)];
+        const mask = computeCombinedMask(lone(arms), 0, 0, 0);
+        expect(hasBit(mask, carveOf(0, 2))).toBe(true);
+        expect(mask).toBe(getMaskWithBit(maskWithArms(arms), carveOf(0, 2), true));
+    });
+
+    it("needs an arm on both faces", () =>
+    {
+        expect(hasBit(computeCombinedMask(lone([armToward(0, 2)]), 0, 0, 0), carveOf(0, 2))).toBe(false);
+        expect(hasBit(computeCombinedMask(lone([armToward(2, 0)]), 0, 0, 0), carveOf(0, 2))).toBe(false);
+        // an arm on each face, but not toward each other
+        expect(hasBit(computeCombinedMask(lone([armToward(0, 4), armToward(2, 4)]), 0, 0, 0), carveOf(0, 2))).toBe(false);
+    });
+
+    it("does not apply when a block is beside the edge, in front of it or diagonal to it", () =>
+    {
+        for(const cell of [[1, 0, 0], [0, 1, 0], [1, 1, 0]])
+        {
+            const world = lone([armToward(0, 2), armToward(2, 0)]);
+            world.setBlock(...cell, 1);
+            expect(hasBit(computeCombinedMask(world, 0, 0, 0), carveOf(0, 2))).toBe(false);
+        }
+    });
+
+    it("works for each of the 12 edges, and never changes the base mask", () =>
+    {
+        for(let edge = 0; edge < 12; edge++)
+        {
+            const [faceF, faceG] = EDGES[edge];
+            const arms = [armToward(faceF, faceG), armToward(faceG, faceF)];
+            const world = lone(arms);
+            expect(hasBit(computeCombinedMask(world, 0, 0, 0), getCarveBitIndex(edge))).toBe(true);
+            expect(world.getBaseMask(0, 0, 0)).toBe(maskWithArms(arms));
         }
     });
 });

@@ -82,6 +82,15 @@ Rendering and flow use a **combined mask**: the block's own base mask, combined 
   midpoint connect seamlessly.
 - **Convex corner (Case B):** a block's two faces sharing an edge both have an arm to that edge: the gutters
   connect around the lip with a rounded corner.
+  **Convex lip, built 2026-12-07:** `computeCombinedMask` sets the carve bit of an edge when the three other cells around it
+  are air (`classifyEdgeCells` says convex) and the face has an arm toward the other face and the other face toward it. The two
+  troughs always met in a mitre there; with the carve bit (and an arm on one of its faces, so it is not a ramp) the generator
+  rounds the bend instead. The solid left between the troughs (`da >= h` and `db >= h`, the depths below the two faces) gets its
+  corner cut by a quarter circle of `lipRadius` (default 0.1, `lipSegments` 4 flat pieces) around `(h + lipRadius, h + lipRadius)`,
+  tangent to both floors, for each depth `h` of the trough profile; so both troughs stop `lipRadius` further out than the mitre plane
+  and `addLipFillets` fills in between: quads between the arcs of two profile points, and a fan in the plane of each wall. The faces
+  and the notches are not changed. It needs a wall in the profile (`troughWallFraction` above 0). It is akin to the ramp of a
+  concave corner, which rounds the inside of an inside corner.
 - **Concave corner (new, decided):** a floor face and a wall face meeting in an inside corner (three solid
   cells around an edge) connect, and **resources travel uphill across it**. Visually the channel is carved through
   the solid corner block (section 6).
@@ -171,7 +180,7 @@ Generate block meshes lazily from the combined mask and cache them. Never hand-a
     an open debug view (cutouts only), `"swept"` is the old round builder, kept but not expected to be used in the
     future. Swept falls back to the trough for masks it cannot build.
   - **Not built yet:** tubes and their openings, rounded convex-corner pieces,
-    and the convex lip rule of the combined mask. The covered-face rule and the concave carve bit (edge classification, plan Task 5) are done in the combined mask, which the renderer uses; the trough builder cuts a carve bit's two slots out of the faces (a slot reaching gutterRadius in from the edge) and, when neither face has an arm of its own, builds the pocket as a ramp: the triangle da + db <= gutterRadius under the crease (da, db the depths below the two faces), whose quarter circle around the crease, drawn as rampSegments flat faces (2 by default, each at its own angle), runs from the floor trough's floor up to the wall trough's floor, split by the mitre line da = db into two halves, each the continuation of one trough with that trough's own cross-section at its entrance, and the faces are cut with the notch shapes only, no rectangular slot (`addRampPockets`); with an arm on either face the carve is drawn as short arms instead (a gutterRadius square pocket, reusing the notches and the mitre). The cross-section tessellation rule in "Seam hygiene"
+    (the convex lip rule is done, see "Convex lip" below). The covered-face rule and the concave carve bit (edge classification, plan Task 5) are done in the combined mask, which the renderer uses; the trough builder cuts a carve bit's two slots out of the faces (a slot reaching gutterRadius in from the edge) and, when neither face has an arm of its own, builds the pocket as a ramp: the triangle da + db <= gutterRadius under the crease (da, db the depths below the two faces), whose quarter circle around the crease, drawn as rampSegments flat faces (2 by default, each at its own angle), runs from the floor trough's floor up to the wall trough's floor, split by the mitre line da = db into two halves, each the continuation of one trough with that trough's own cross-section at its entrance, and the faces are cut with the notch shapes only, no rectangular slot (`addRampPockets`); with an arm on either face the carve is drawn as short arms instead (a gutterRadius square pocket, reusing the notches and the mitre). The cross-section tessellation rule in "Seam hygiene"
     now means the trough profile points, which must match at every port. A real round interior may come back as a close-up
     level of detail tier that shares the trough's cross-section at the port, or never.
   - **Level of detail idea, discussed:** far = flat shapes with no depth, mid = the trough, close = real round geometry.

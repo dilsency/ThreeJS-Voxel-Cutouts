@@ -11,8 +11,8 @@ import {computeRoundedEdges, getMaskWithoutRoundedEdgeBits} from "./rounded_edge
 //   the tube bits are copied unchanged
 //   a rounded edge : the arms that run into one of the block's rounded edges, and the carve bit of that edge, are left out (see computeRoundedEdges for which edges are rounded)
 //   a concave carve : the corner block of an inside corner gets the carve bit of that edge, when the floor and the wall both have an arm toward it (see below)
+//   a convex lip : an outside edge (no solid block beside it, in front of it or diagonal to it) where both faces have an arm toward it gets the carve bit of that edge, which rounds the bend where the two troughs meet (see below)
 //   a saddle : a block that touches another only along an edge, with air in the two cells between them, leaves out the arms that exit through that edge, since the notch would open onto a line that something touches but cannot connect to (see below)
-// not yet : the convex carve bits (plan Task 4's lip rule)
 // the base mask itself is never modified, so removing the covering block brings the arms back
 export function computeCombinedMask(world, x, y, z)
 {
@@ -52,6 +52,27 @@ export function computeCombinedMask(world, x, y, z)
         const armAlongF = getArmBitIndex(faceG, getArmIndexFor(faceG, faceF ^ 1));
         const armAlongG = getArmBitIndex(faceF, getArmIndexFor(faceF, faceG ^ 1));
         if(hasBit(world.getBaseMask(x + fx, y + fy, z + fz), armAlongF) && hasBit(world.getBaseMask(x + gx, y + gy, z + gz), armAlongG))
+        {
+            mask = getMaskWithBit(mask, getCarveBitIndex(edge), true);
+        }
+    }
+
+    // the convex lip : for each edge of this block whose three other cells are air, when the face f has an arm toward g and the face g has an arm toward f (after the covered faces were left out)
+    // the troughs of the two arms meet at the edge, and the carve bit asks the generator to round the bend
+    for(let edge = 0; edge < EDGES.length; edge++)
+    {
+        const [faceF, faceG] = EDGES[edge];
+        const [fx, fy, fz] = FACE_NORMALS[faceF];
+        const [gx, gy, gz] = FACE_NORMALS[faceG];
+        const cells = [
+            true,
+            world.isSolid(x + fx, y + fy, z + fz),
+            world.isSolid(x + fx + gx, y + fy + gy, z + fz + gz),
+            world.isSolid(x + gx, y + gy, z + gz)
+        ];
+        if(classifyEdgeCells(cells) !== "convex"){continue;}
+
+        if(hasBit(mask, getArmBitIndex(faceF, getArmIndexFor(faceF, faceG))) && hasBit(mask, getArmBitIndex(faceG, getArmIndexFor(faceG, faceF))))
         {
             mask = getMaskWithBit(mask, getCarveBitIndex(edge), true);
         }

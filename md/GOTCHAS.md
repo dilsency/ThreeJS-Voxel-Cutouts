@@ -4,6 +4,14 @@ Things that surprised us, or that will surprise the next person. Each entry says
 
 ## Rules that were added after something looked wrong
 
+### The convex lip : carve bit on an outside edge
+
+- **What it is:** a free edge (the three other cells around it are air) with an arm toward it on both of its faces. The two troughs always joined in a mitre; the carve bit now asks the generator for a rounded bend (`lipRadius`, `lipSegments`), like the ramp of a concave corner. Decided and built 2026-12-07.
+- **Why it is the carve bit:** the same bit means a ramp on an inside corner and a lip on an outside corner. The two never mix, because a block with solid neighbours at an edge has those faces covered, so it has no own arms there. The generator tells them apart by whether the faces have arms of their own.
+- **What it costs:** every block with arms toward a free edge is a different shape in the cache than the same arms next to a solid block, one more variant.
+- **Skipped when:** the profile has no wall (`troughWallFraction` 0), or `lipRadius` is 0. The bend is then the mitre it always was.
+- **Not changed:** the faces, the notches and the arms. Only the inside of the bend.
+
 ### Blocks that touch only along an edge (the diagonal, "saddle" case)
 
 - **What looked wrong:** two solid blocks diagonal to each other, with air in the two cells between them, touch only along the edge line. A trough that exits through that edge (say a lip on the lower block or a trough going down the upper block's side) opens a see-through gap along the line, with the background showing in it, even when the other block is plain. Found with the randomize keys.
