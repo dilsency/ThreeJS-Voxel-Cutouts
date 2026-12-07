@@ -167,18 +167,71 @@ function init()
             return mask;
         }
 
-        // gives every solid block of a chunk a random base mask, then redraws the chunk once
-        // armChance is the chance of each of the 24 arms of each block, 0.2 by default
-        function randomizeChunk(cx, cy, cz, armChance = 0.5)
+        // gives the arms (gutters) on some faces of every solid block of a chunk a random value, then redraws the chunk once
+        // faces is the list of faces whose 4 arms each are randomized (0 +X, 1 -X, 2 +Y, 3 -Y, 4 +Z, 5 -Z) ; armChance is the chance of each of those arms, 0.5 by default
+        // every other bit of the base mask (the arms of the other faces, the tubes) is kept as it was
+        function randomizeChunkArmsOnFaces(cx, cy, cz, faces, armChance = 0.5)
         {
             const positions = [];
             world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });
             for(const [x, y, z] of positions)
             {
-                world.setBaseMask(x, y, z, getRandomBaseMask(armChance));
+                let mask = world.getBaseMask(x, y, z);
+                for(const face of faces)
+                {
+                    for(let arm = 0; arm < 4; arm++)
+                    {
+                        mask = getMaskWithBit(mask, getArmBitIndex(face, arm), Math.random() < armChance);
+                    }
+                }
+                world.setBaseMask(x, y, z, mask);
             }
-            chunkRenderer.rebuildChunk(cx, cy, cz);
+            rebuildChunkAndBorders(cx, cy, cz);
             return positions.length;
+        }
+
+        // the arms on the faces at the sides of the blocks (+X, -X, +Z, -Z)
+        function randomizeChunkSideArms(cx, cy, cz, armChance = 0.5)
+        {
+            return randomizeChunkArmsOnFaces(cx, cy, cz, [0, 1, 4, 5], armChance);
+        }
+
+        // the arms on the faces at the tops of the blocks (+Y) ; the bottoms (-Y) are not randomized, for now
+        function randomizeChunkTopArms(cx, cy, cz, armChance = 0.5)
+        {
+            return randomizeChunkArmsOnFaces(cx, cy, cz, [2], armChance);
+        }
+
+        // clears the given bits of the base mask of every solid block of a chunk, then redraws the chunk once ; every other bit is kept
+        function clearChunkMaskBits(cx, cy, cz, bits)
+        {
+            const positions = [];
+            world.forEachBlockInChunk(cx, cy, cz, (x, y, z, id) => { positions.push([x, y, z]); });
+            for(const [x, y, z] of positions)
+            {
+                let mask = world.getBaseMask(x, y, z);
+                for(const bit of bits){mask = getMaskWithBit(mask, bit, false);}
+                world.setBaseMask(x, y, z, mask);
+            }
+            rebuildChunkAndBorders(cx, cy, cz);
+            return positions.length;
+        }
+
+        // removes all arms (gutters, troughs) from the blocks of a chunk ; the tubes stay
+        function clearChunkArms(cx, cy, cz)
+        {
+            const bits = [];
+            for(let face = 0; face < 6; face++)
+            {
+                for(let arm = 0; arm < 4; arm++){bits.push(getArmBitIndex(face, arm));}
+            }
+            return clearChunkMaskBits(cx, cy, cz, bits);
+        }
+
+        // removes all tubes (tunnels, holes) from the blocks of a chunk ; the arms stay
+        function clearChunkTubes(cx, cy, cz)
+        {
+            return clearChunkMaskBits(cx, cy, cz, [0, 1, 2, 3, 4, 5].map(getTubeBitIndex));
         }
 
         // makes the cells of a small cube at the chunk's low corner solid or air at random, then redraws the chunk once
@@ -317,7 +370,7 @@ function init()
                 chunkRenderer.rebuildChunk(cx + dx, cy + dy, cz + dz);
             }
         }
-        window.voxel = {tunnelOverlay, scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, randomizeChunk, randomizeChunkSolidity, randomizeChunkLayers, randomizeChunkRoundedEdges, randomizeChunkTubes};
+        window.voxel = {tunnelOverlay, scene, camera, controls, world, chunkRenderer, getArmBitIndex, getMaskWithBit, getRandomBaseMask, randomizeBlock, clearChunkArms, clearChunkTubes, randomizeChunkArmsOnFaces, randomizeChunkSideArms, randomizeChunkTopArms, randomizeChunkSolidity, randomizeChunkLayers, randomizeChunkRoundedEdges, randomizeChunkTubes};
 
         // the randomize functions are buttons in the settings panel (the "Randomize chunk" folder), so they work on a phone too
     }
@@ -349,9 +402,12 @@ function init()
         const randomize = gui.addFolder("Randomize chunk");
         randomize.add({run: () => window.voxel.randomizeChunkSolidity(0, 0, 0)}, "run").name("blocks (solid or air)");
         randomize.add({run: () => window.voxel.randomizeChunkLayers(0, 0, 0)}, "run").name("blocks (layers, growing up)");
-        randomize.add({run: () => window.voxel.randomizeChunk(0, 0, 0)}, "run").name("arms (gutters)");
+        randomize.add({run: () => window.voxel.randomizeChunkSideArms(0, 0, 0)}, "run").name("arms (gutters) on the sides");
+        randomize.add({run: () => window.voxel.randomizeChunkTopArms(0, 0, 0)}, "run").name("arms (gutters) on the tops");
         randomize.add({run: () => window.voxel.randomizeChunkRoundedEdges(0, 0, 0)}, "run").name("rounded edges");
         randomize.add({run: () => window.voxel.randomizeChunkTubes(0, 0, 0)}, "run").name("tubes");
+        randomize.add({run: () => window.voxel.clearChunkArms(0, 0, 0)}, "run").name("CLEAR all arms (gutters)");
+        randomize.add({run: () => window.voxel.clearChunkTubes(0, 0, 0)}, "run").name("CLEAR all tubes (holes)");
         const gutter = gui.addFolder("Gutters");
         gutter.add(geometrySettings, "gutterRadius", 0.02, 0.2, 0.01).onChange(apply);
         gutter.add(geometrySettings, "troughWallFraction", 0, 1, 0.05).onChange(apply);
