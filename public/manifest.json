@@ -1,0 +1,23 @@
+{
+  "short_name": "Voxel Cutouts",
+  "name": "ThreeJS Voxel Cutouts",
+  "description": "Voxel Cutouts | test | three.js",
+  "version": "0.01",
+  "background_color": "#306090",
+  "theme_color": "#306090",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "./icons/icon_192x192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "./icons/icon_512x512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ],
+  "scope": "/ThreeJS-Voxel-Cutouts/",
+  "start_url": "./index.html"
+}

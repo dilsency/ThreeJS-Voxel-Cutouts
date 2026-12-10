@@ -1,12 +1,26 @@
 <!DOCTYPE html>
 <html>
 <head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#306090">
 <title>Voxel Cutouts</title>
+<link rel="shortcut icon" type="image/png" href="icons/icon_192x192.png">
+<link rel="manifest" href="manifest.json">
 <style>
 html,body,canvas#canvas{margin:0;background-color:#306090;}
 html,body{height:100%;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}
 canvas#canvas{width:100% !important;height:100% !important;display:block !important;}
 </style>
+<script>
+    // PWA : the (minimal) service worker is what makes the site installable
+    if ("serviceWorker" in navigator)
+    {
+        navigator.serviceWorker.register("./sw.js")
+            .then(function (registration) { console.log("ServiceWorker registration successful with scope: ", registration.scope); })
+            .catch(function (err) { console.log("ServiceWorker registration failed: ", err); });
+    }
+</script>
 </head>
 <body>
 <script type="module" src="main.js"></script>
